@@ -1,0 +1,12 @@
+{
+  "domain": "vestigo",
+  "name": "Vestigo",
+  "codeowners": ["@cmgfender"],
+  "config_flow": true,
+  "dependencies": ["webhook"],
+  "documentation": "https://github.com/cmgfender/vestigo-homeassistant",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/cmgfender/vestigo-homeassistant/issues",
+  "version": "0.1.0"
+}

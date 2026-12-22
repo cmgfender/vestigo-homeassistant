@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Vestigo",
+        "description": "Home Assistant makes a private link for Vestigo to send to. You paste it into Vestigo on the next step."
+      },
+      "reconfigure": {
+        "title": "Your Vestigo link",
+        "description": "In Vestigo, open Settings › Report to other apps › Home Assistant and paste this link:\n\n{links}\n\nKeep it private: anyone who has it can send to these sensors."
+      }
+    },
+    "create_entry": {
+      "default": "In Vestigo, open Settings › Report to other apps › Home Assistant, paste this link, and turn it on:\n\n{links}\n\nKeep it private: anyone who has it can send to these sensors. To see it again, choose Reconfigure."
+    },
+    "abort": { "link_shown": "Nothing was changed." }
+  },
+  "entity": {
+    "binary_sensor": { "playing": { "name": "Playing" } },
+    "sensor": {
+      "game": { "name": "Now playing" },
+      "today": { "name": "Played today" },
+      "week": { "name": "Played in the last 7 days" },
+      "total": { "name": "Played in all" },
+      "streak": { "name": "Streak" },
+      "last_played": { "name": "Last played" },
+      "updated": { "name": "Last update" }
+    }
+  }
+}

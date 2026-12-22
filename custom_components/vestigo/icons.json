@@ -1,0 +1,15 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "playing": { "default": "mdi:controller-off", "state": { "on": "mdi:controller" } }
+    },
+    "sensor": {
+      "game": { "default": "mdi:gamepad-variant" },
+      "today": { "default": "mdi:calendar-today" },
+      "week": { "default": "mdi:calendar-week" },
+      "total": { "default": "mdi:timer-outline" },
+      "streak": { "default": "mdi:fire" },
+      "last_played": { "default": "mdi:history" }
+    }
+  }
+}
