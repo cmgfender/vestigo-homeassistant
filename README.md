@@ -4,7 +4,9 @@ See what you are playing and your hours in [Home Assistant](https://www.home-ass
 
 ## Install
 
-1. In HACS, open the menu, choose **Custom repositories**, and add `https://github.com/cmgfender/vestigo-homeassistant` as an **Integration**.
+[![Open Vestigo in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration)
+
+1. Press the button above. Or in HACS, open the menu, choose **Custom repositories**, and add `https://github.com/cmgfender/vestigo-homeassistant` as an **Integration**.
 2. Install **Vestigo** and restart Home Assistant.
 3. Go to **Settings › Devices & services › Add integration** and choose **Vestigo**. It shows a private link.
 4. In Vestigo, open **Settings › Report to other apps › Home Assistant**, paste the link, and turn it on.

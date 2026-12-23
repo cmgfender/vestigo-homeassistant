@@ -1,6 +1,7 @@
 {
   "domain": "vestigo",
   "name": "Vestigo",
+  "categories": ["media_entertainment.gaming"],
   "codeowners": ["@cmgfender"],
   "config_flow": true,
   "dependencies": ["webhook"],
