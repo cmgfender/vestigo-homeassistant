@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import contextlib
 import time
 from typing import Any
 
@@ -20,6 +21,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL, CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.selector import (
@@ -274,10 +276,16 @@ class VestigoConfigFlow(ConfigFlow, domain=DOMAIN):
                 else self._get_reconfigure_entry()
             )
             # (an entry with a private link becomes one with a server: its first id is none)
-            if entry.unique_id:
-                self._abort_if_unique_id_mismatch(reason="another_library")
-            else:
-                self._abort_if_unique_id_configured()
+            try:
+                if entry.unique_id:
+                    self._abort_if_unique_id_mismatch(reason="another_library")
+                else:
+                    self._abort_if_unique_id_configured()
+            except AbortFlow:
+                # nobody will use the key that was just made
+                with contextlib.suppress(VestigoError):
+                    await self._client(self._token).unlink()
+                raise
             return self._changed(entry, state["id"], data)
         self._abort_if_unique_id_configured(updates=data)
         return self.async_create_entry(

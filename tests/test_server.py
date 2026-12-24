@@ -316,6 +316,8 @@ async def test_key_ended(hass: HomeAssistant, server: Server, entry, same) -> No
         server.now["id"] = "another"
     done = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
     assert done["reason"] == ("reauth_successful" if same else "another_library")
+    # a key that is turned down is not left behind
+    assert (("DELETE", "homeassistant/link", None) in server.asked) is not same
 
 
 async def test_key_ended_while_used(hass: HomeAssistant, server: Server, entry) -> None:
