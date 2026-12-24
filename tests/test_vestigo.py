@@ -2,13 +2,14 @@
 
 from datetime import timedelta
 
-import pytest
 from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 STATE = {
     "v": 1,
@@ -46,6 +47,10 @@ async def vestigo(
     assert await async_setup_component(hass, "http", {})
     flow = await hass.config_entries.flow.async_init(
         "vestigo", context={"source": "user"}
+    )
+    assert flow["type"] is FlowResultType.MENU
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"next_step_id": "link"}
     )
     assert flow["type"] is FlowResultType.FORM
     done = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
@@ -172,7 +177,7 @@ async def test_refuses_nonsense(hass: HomeAssistant, vestigo, body) -> None:
     assert answer["vestigo"] is True
     assert value(hass, "sensor.vestigo_streak") == "4"
     assert (await vestigo(None, data=b"not json"))[0] == 400
-    assert (await vestigo(None, data=b"x" * 70_000))[0] == 413
+    assert (await vestigo(None, data=b"x" * 300_000))[0] == 413
 
 
 async def test_link_again(hass: HomeAssistant, vestigo) -> None:
@@ -181,6 +186,10 @@ async def test_link_again(hass: HomeAssistant, vestigo) -> None:
     before = dict(entry.data)
     flow = await hass.config_entries.flow.async_init(
         "vestigo", context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    assert flow["menu_options"] == ["show_link", "server"]
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"next_step_id": "show_link"}
     )
     assert entry.data["webhook_id"] in flow["description_placeholders"]["links"]
     done = await hass.config_entries.flow.async_configure(flow["flow_id"], {})

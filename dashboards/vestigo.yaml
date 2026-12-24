@@ -1,0 +1,112 @@
+# A dashboard from Home Assistant's own cards. Settings > Dashboards > Add dashboard >
+# New dashboard from scratch, open it, Edit, the three dots, Raw configuration editor,
+# and put this in place of what is there. Rename entities here if you renamed them.
+title: Games
+views:
+  - title: Games
+    path: games
+    icon: mdi:controller
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Now
+            icon: mdi:controller
+          - type: media-control
+            entity: media_player.vestigo_player
+            grid_options:
+              columns: full
+          - type: tile
+            entity: sensor.vestigo_time_left_in_this_game
+            name: Time left
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: sensor.vestigo_time_left_in_this_game
+                state_not: unknown
+          - type: tile
+            entity: sensor.vestigo_up_next
+            name: Up next
+            show_entity_picture: true
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: sensor.vestigo_up_next
+                state_not: unknown
+          - type: tile
+            entity: sensor.vestigo_next_release
+            name: Next release
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: sensor.vestigo_next_release
+                state_not: unknown
+      - type: grid
+        cards:
+          - type: heading
+            heading: Hours
+            icon: mdi:clock-outline
+          - type: tile
+            entity: sensor.vestigo_played_today
+            name: Today
+          - type: tile
+            entity: sensor.vestigo_played_in_the_last_7_days
+            name: Last 7 days
+          - type: tile
+            entity: sensor.vestigo_streak
+            name: Streak
+          - type: tile
+            entity: sensor.vestigo_finished_this_year
+            name: Finished this year
+          - type: statistics-graph
+            title: Each day
+            chart_type: bar
+            period: day
+            days_to_show: 30
+            stat_types:
+              - change
+            entities:
+              # every tracked day, also those from before Home Assistant was there
+              - entity: vestigo:hours_played
+                name: Hours
+            grid_options:
+              columns: full
+      - type: grid
+        cards:
+          - type: heading
+            heading: Lately
+            icon: mdi:trophy
+          - type: tile
+            entity: event.vestigo_trophy
+            name: Last trophy
+            show_entity_picture: true
+            state_content:
+              - name
+              - title
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: event.vestigo_trophy
+                state_not: unknown
+          - type: tile
+            entity: sensor.vestigo_last_played
+            name: Last played
+            show_entity_picture: true
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: sensor.vestigo_last_played
+                state_not: unknown
+          - type: calendar
+            entities:
+              - calendar.vestigo_games
+            initial_view: listWeek
+            grid_options:
+              columns: full

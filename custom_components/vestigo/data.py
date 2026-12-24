@@ -1,12 +1,11 @@
-"""What Vestigo last sent, and how long each part of it holds."""
+"""What Vestigo last said, how long each part of it holds, and what is new in it."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
-import voluptuous as vol
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
@@ -15,7 +14,20 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DEFAULT_PLAYING_SECONDS, DOMAIN, MAX_PLAYING_SECONDS
+from .compat import vol
+from .const import (
+    DEFAULT_PLAYING_SECONDS,
+    DOMAIN,
+    EVENT_NEWS,
+    EVENT_QUESTION,
+    EVENT_SESSION,
+    EVENT_TROPHY,
+    MAX_PLAYING_SECONDS,
+    SESSION_ENDED,
+    SESSION_STARTED,
+)
+
+TOLD_MOST = 500  # how many pieces of news are remembered as told
 
 
 def _text(value: Any) -> str:
@@ -28,72 +40,202 @@ def _cover(value: Any) -> str | None:
     return value if isinstance(value, str) and value.startswith("https://") else None
 
 
-_MINUTES = vol.All(vol.Coerce(float), vol.Range(min=0, max=100_000_000))
+def _finite(value: float) -> float:
+    if value != value or value in (float("inf"), float("-inf")):
+        raise vol.Invalid("not a number")
+    return value
 
-PAYLOAD = vol.Schema(
+
+_MINUTES = vol.All(vol.Coerce(float), _finite, vol.Range(min=0, max=100_000_000))
+_COUNT = vol.All(int, vol.Range(min=0))
+_MAYBE_TEXT = vol.Any(None, _text)
+_ID = vol.Any(None, int)
+
+
+def _part(fields: dict[Any, Any]) -> Any:
+    """Return a schema for one part. A newer Vestigo may send more than this version knows."""
+    return vol.Schema(fields, extra=vol.REMOVE_EXTRA)
+
+
+def _maybe(fields: dict[Any, Any]) -> Any:
+    return vol.Any(None, _part(fields))
+
+
+def _optional(key: str, default: Any = None) -> Any:
+    return vol.Optional(key, default=default)
+
+
+FORECAST = _maybe(
+    {
+        _optional("percent"): vol.Any(None, vol.Coerce(float)),
+        _optional("remaining_minutes"): vol.Any(None, _MINUTES),
+        _optional("text"): _MAYBE_TEXT,
+    }
+)
+PLAYING = _part(
+    {
+        vol.Required("title"): _text,
+        _optional("platform"): _MAYBE_TEXT,
+        _optional("platform_id"): _MAYBE_TEXT,
+        _optional("since"): _MAYBE_TEXT,
+        _optional("cover"): _cover,
+        _optional("game_id"): _ID,
+        _optional("timer", False): bool,
+        _optional("forecast"): FORECAST,
+    }
+)
+GAME = {vol.Required("title"): _text, _optional("game_id"): _ID}
+PLAY = _part(
+    {
+        vol.Required("id"): _text,
+        vol.Required("name"): _text,
+        _optional("console"): _MAYBE_TEXT,
+        vol.Required("start"): _text,
+        vol.Required("end"): _text,
+        vol.Required("minutes"): vol.All(_MINUTES, round),
+        _optional("games", list): [_part(GAME)],
+    }
+)
+
+PAYLOAD = _part(
     {
         vol.Required("v"): vol.All(int, vol.Range(min=1)),
-        vol.Optional("from", default="server"): _text,
-        vol.Optional("playing", default=list): vol.All(
-            [
-                vol.Schema(
-                    {
-                        vol.Required("title"): _text,
-                        vol.Optional("platform", default=None): vol.Any(None, _text),
-                        vol.Optional("since", default=None): vol.Any(None, _text),
-                        vol.Optional("cover", default=None): _cover,
-                    },
-                    extra=vol.REMOVE_EXTRA,
-                )
-            ],
-            vol.Length(max=20),
-        ),
-        vol.Optional("playing_seconds", default=DEFAULT_PLAYING_SECONDS): vol.All(
+        _optional("from", "server"): _text,
+        _optional("playing", list): vol.All([PLAYING], vol.Length(max=20)),
+        _optional("playing_seconds", DEFAULT_PLAYING_SECONDS): vol.All(
             vol.Coerce(int), vol.Range(min=60, max=MAX_PLAYING_SECONDS)
         ),
         vol.Required("today_minutes"): _MINUTES,
         vol.Required("week_minutes"): _MINUTES,
-        vol.Optional("usual_week_minutes", default=None): vol.Any(None, _MINUTES),
+        _optional("usual_week_minutes"): vol.Any(None, _MINUTES),
         vol.Required("total_minutes"): _MINUTES,
-        vol.Optional("streak_days", default=0): vol.All(int, vol.Range(min=0)),
-        vol.Optional("last_played", default=None): vol.Any(
-            None,
-            vol.Schema(
-                {
-                    vol.Required("title"): _text,
-                    vol.Optional("day", default=None): vol.Any(None, _text),
-                },
-                extra=vol.REMOVE_EXTRA,
-            ),
+        _optional("streak_days", 0): _COUNT,
+        _optional("last_played"): _maybe(
+            {**GAME, _optional("day"): _MAYBE_TEXT, _optional("cover"): _cover}
         ),
-    },
-    # A newer Vestigo may send more than this version knows.
-    extra=vol.REMOVE_EXTRA,
+        # from here on: what a server from the time of integration 1.0 adds
+        _optional("id"): _MAYBE_TEXT,
+        _optional("version"): _MAYBE_TEXT,
+        _optional("changes", False): bool,
+        _optional("timer"): _maybe(
+            {
+                vol.Required("id"): _text,
+                **GAME,
+                _optional("cover"): _cover,
+                _optional("paused", False): bool,
+                _optional("since"): _MAYBE_TEXT,
+                _optional("minutes"): vol.Any(None, _MINUTES),
+                _optional("forgotten", False): bool,
+            }
+        ),
+        _optional("longest_streak"): vol.Any(None, _COUNT),
+        _optional("streak_kept"): vol.Any(None, bool),
+        _optional("year_minutes"): vol.Any(None, _MINUTES),
+        _optional("finished_this_year"): vol.Any(None, _COUNT),
+        _optional("trophies_week"): vol.Any(None, _COUNT),
+        _optional("up_next"): _maybe(
+            {**GAME, _optional("reason"): _MAYBE_TEXT, _optional("cover"): _cover}
+        ),
+        _optional("next_release"): _maybe(
+            {
+                vol.Required("title"): _text,
+                vol.Required("on"): _text,
+                _optional("exact", True): bool,
+                _optional("about"): _MAYBE_TEXT,
+                _optional("url"): _cover,
+            }
+        ),
+        _optional("backlog"): _maybe(
+            {
+                vol.Required("games"): _COUNT,
+                _optional("minutes"): vol.Any(None, _MINUTES),
+            }
+        ),
+        _optional("platforms", list): [
+            _part(
+                {
+                    vol.Required("id"): _text,
+                    vol.Required("label"): _text,
+                    vol.Required("week_minutes"): _MINUTES,
+                    vol.Required("total_minutes"): _MINUTES,
+                }
+            )
+        ],
+        _optional("accounts", list): [
+            _part(
+                {
+                    vol.Required("id"): int,
+                    vol.Required("platform"): _text,
+                    _optional("name"): _MAYBE_TEXT,
+                    vol.Required("ok"): bool,
+                    _optional("last_sync"): _MAYBE_TEXT,
+                    _optional("sign_in_ends"): _MAYBE_TEXT,
+                }
+            )
+        ],
+        _optional("plays", list): [PLAY],
+        # news keeps what it brings: automations may use a field this version doesn't know
+        _optional("news", list): [
+            vol.Schema(
+                {vol.Required("id"): str, vol.Required("type"): str},
+                extra=vol.ALLOW_EXTRA,
+            )
+        ],
+    }
 )
 
 
+def _key(game: dict[str, Any]) -> str:
+    """Return what makes a game in play the same one in the next news."""
+    return str(game.get("game_id") or game["title"])
+
+
+class Meter(Protocol):
+    """Reads what a session used (see consoles.py)."""
+
+    def session_started(self, key: str, session: dict[str, Any]) -> None:
+        """Note where the meter stands."""
+
+    def session_ended(self, key: str, session: dict[str, Any]) -> dict[str, Any]:
+        """Return what to say about it."""
+
+
 class VestigoData:
-    """Keeps the last state Vestigo sent and tells the sensors when it changes."""
+    """Keeps the last state Vestigo sent, and tells the entities and automations what changed."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Start with nothing received."""
         self.hass = hass
         self.state: dict[str, Any] | None = None
         self.received: datetime | None = None
+        self.reachable = True
         self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{entry_id}")
         self._listeners: set[CALLBACK_TYPE] = set()
+        self._news_listeners: set[Callable[[str, str, dict[str, Any]], None]] = set()
         self._over: CALLBACK_TYPE | None = None
         self._midnight: CALLBACK_TYPE | None = None
+        # what was told, so nothing is told twice: None before the first state
+        self._told: list[str] | None = None
+        self._library: str | None = None
+        # the sessions under way, by game
+        self._sessions: dict[str, dict[str, Any]] = {}
+        # kilowatt-hours: in all, and by game (see consoles.py)
+        self.energy: dict[str, Any] = {"total": 0.0, "games": {}}
+        self.meter: Meter | None = None
 
     async def async_start(self) -> None:
         """Take up what was known before a restart."""
         saved = await self._store.async_load()
-        if saved and (received := dt_util.parse_datetime(saved.get("received", ""))):
+        if saved and (received := dt_util.parse_datetime(saved.get("received") or "")):
             try:
                 self.state = PAYLOAD(saved["state"])
                 self.received = received
-            except (KeyError, vol.Invalid):
+            except KeyError, vol.Invalid:
                 self.state = None
+            self._told = saved.get("told")
+            self._library = saved.get("library")
+            self._sessions = saved.get("sessions") or {}
+            self.energy = saved.get("energy") or self.energy
         self._watch_playing()
         # Today's hours start again at midnight, with or without news.
         self._midnight = async_track_time_change(
@@ -108,22 +250,58 @@ class VestigoData:
                 cancel()
                 setattr(self, name, None)
 
+    async def async_save(self) -> None:
+        """Write what is kept now, not in a few seconds."""
+        if self.received:
+            await self._store.async_save(self._saved())
+
     async def async_forget(self) -> None:
         """Remove what is kept on disk."""
         await self._store.async_remove()
 
+    # ---------- taking in ----------
+
     @callback
     def receive(self, payload: Any) -> None:
         """Take in a new state. Raises vol.Invalid when it is not one."""
-        self.state = PAYLOAD(payload)
+        before = self.state
+        state = PAYLOAD(payload)
+        for kept in ("id", "version"):  # (a push doesn't carry the version)
+            if state[kept] is None and before is not None:
+                state[kept] = before[kept]
+        self.state = state
         self.received = dt_util.utcnow()
-        self._store.async_delay_save(self._saved, 5)
+        self.reachable = True
         self._watch_playing()
+        # the entities first: an automation started by an event reads them
         self._changed()
+        self._tell()
+        self.save_soon()
+
+    @callback
+    def set_reachable(self, reachable: bool) -> None:
+        """Note whether the server answers."""
+        if self.reachable != reachable:
+            self.reachable = reachable
+            self._changed()
+
+    @callback
+    def save_soon(self) -> None:
+        """Write what is kept in a few seconds."""
+        if self.received:
+            self._store.async_delay_save(self._saved, 5)
 
     @callback
     def _saved(self) -> dict[str, Any]:
-        return {"state": self.state, "received": self.received.isoformat()}
+        assert self.received
+        return {
+            "state": self.state,
+            "received": self.received.isoformat(),
+            "told": self._told,
+            "library": self._library,
+            "sessions": self._sessions,
+            "energy": self.energy,
+        }
 
     @callback
     def _watch_playing(self) -> None:
@@ -140,9 +318,107 @@ class VestigoData:
     def _playing_over(self, _now: datetime) -> None:
         self._over = None
         self._changed()
+        self._tell_sessions()
+        self.save_soon()
 
     def _believed_until(self) -> datetime:
+        assert self.received and self.state
         return self.received + timedelta(seconds=self.state["playing_seconds"])
+
+    # ---------- what is new ----------
+
+    @callback
+    def _tell(self) -> None:
+        """Tell what is in the news and was not told before."""
+        assert self.state
+        self._tell_sessions()
+        news = self.state["news"]
+        plays = self.state["plays"]
+        library = self.state["id"]
+        # the first state of a library is where it starts: its last days are no news
+        first = self._told is None or bool(
+            library and self._library and library != self._library
+        )
+        self._library = library or self._library
+        told = [] if first or self._told is None else self._told
+        known = set(told)
+        for item in (*news, *plays):
+            if item["id"] in known:
+                continue
+            told.append(item["id"])
+            known.add(item["id"])
+            if first:
+                continue
+            if "type" not in item:
+                self._fire(EVENT_QUESTION, "asked", item)
+            elif item["type"] == "trophy":
+                self._fire(EVENT_TROPHY, "unlocked", item)
+            else:
+                kind = item.get("how") if item["type"] == "finished" else item["type"]
+                self._fire(EVENT_NEWS, str(kind), item)
+        # what is still in the news is never forgotten, however long the list
+        current = {i["id"] for i in (*news, *plays)}
+        old = [i for i in told if i not in current]
+        self._told = old[-TOLD_MOST:] + [i for i in told if i in current]
+
+    @callback
+    def _tell_sessions(self) -> None:
+        """Tell which games were started and which were stopped."""
+        assert self.state
+        now = dt_util.utcnow()
+        playing = {_key(game): game for game in self.playing}
+        timer = self.state["timer"]
+        paused = timer if timer and timer["paused"] else None
+        for key, session in list(self._sessions.items()):
+            if timer and _key(timer) == key:
+                # a timer that is paused is a break, not the end, and breaks don't count
+                if paused:
+                    session["played"] = timer["minutes"] or 0
+                else:
+                    session["played"] = None
+                    session["since"] = timer["since"] or session["since"]
+                continue
+            if key in playing:
+                continue
+            del self._sessions[key]
+            began = dt_util.parse_datetime(session["since"] or "") or now
+            # nothing more was heard: it ended some time after the last news
+            quiet = self.received is not None and now >= self._believed_until()
+            ended = max(self.received, began) if quiet and self.received else now
+            played = session.pop("played", None)
+            if played is None:
+                played = max(0, round((ended - began).total_seconds() / 60))
+            if self.meter:
+                session |= self.meter.session_ended(key, session)
+                self._changed()  # (its sensor has a new figure)
+            self._fire(EVENT_SESSION, SESSION_ENDED, {**session, "minutes": played})
+        for key, game in playing.items():
+            if key in self._sessions:
+                continue
+            self._sessions[key] = {
+                "title": game["title"],
+                "platform": game["platform"],
+                "platform_id": game["platform_id"],
+                "game_id": game["game_id"],
+                "cover": game["cover"],
+                "since": game["since"] or now.isoformat(),
+                "timer": game["timer"],
+            }
+            if self.meter:
+                self.meter.session_started(key, self._sessions[key])
+            self._fire(EVENT_SESSION, SESSION_STARTED, dict(self._sessions[key]))
+
+    @callback
+    def _fire(self, what: str, kind: str, about: dict[str, Any]) -> None:
+        about = {
+            k: v
+            for k, v in about.items()
+            if k not in ("id", "type", "how", "meter", "played")
+        } | ({"play_id": about["id"]} if what == EVENT_QUESTION else {})
+        for listener in list(self._news_listeners):
+            listener(what, kind, about)
+
+    # ---------- what holds now ----------
 
     @property
     def playing(self) -> list[dict[str, Any]]:
@@ -152,19 +428,39 @@ class VestigoData:
         return self.state["playing"]
 
     @property
+    def timer(self) -> dict[str, Any] | None:
+        """The play timer, running or paused."""
+        return self.state["timer"] if self.state else None
+
+    @property
+    def changes(self) -> bool:
+        """Whether Vestigo lets Home Assistant change anything."""
+        return bool(self.state and self.state["changes"])
+
+    @property
     def today_minutes(self) -> float | None:
         """Minutes played today: none yet when the last news is from another day."""
-        if self.state is None:
+        if self.state is None or self.received is None:
             return None
         if dt_util.as_local(self.received).date() != dt_util.now().date():
             return 0
         return self.state["today_minutes"]
+
+    # ---------- who listens ----------
 
     @callback
     def listen(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
         """Call listener after each change, until the returned function is called."""
         self._listeners.add(listener)
         return lambda: self._listeners.discard(listener)
+
+    @callback
+    def listen_news(
+        self, listener: Callable[[str, str, dict[str, Any]], None]
+    ) -> CALLBACK_TYPE:
+        """Call listener(what, kind, about) for each thing that happens."""
+        self._news_listeners.add(listener)
+        return lambda: self._news_listeners.discard(listener)
 
     @callback
     def _changed(self, _now: datetime | None = None) -> None:
