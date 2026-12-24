@@ -30,10 +30,10 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install pytest-homeassistant-custom-component ruff mypy
-      # in the versions Home Assistant asks for: what voice needs, and what the test tools bring too new
+      # in the versions Home Assistant asks for: what voice and phones need, and what the test tools bring too new
       - run: |
           constraints=$(python -c "import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")
-          pip install -c "$constraints" gazetteer-matcher habluetooth hassil home-assistant-intents
+          pip install -c "$constraints" gazetteer-matcher ha-ffmpeg habluetooth hassil home-assistant-intents mutagen PyNaCl PyTurboJPEG
       - run: ruff check custom_components tests && ruff format --check .
       - run: mypy custom_components/vestigo --ignore-missing-imports
       - run: python -m pytest
