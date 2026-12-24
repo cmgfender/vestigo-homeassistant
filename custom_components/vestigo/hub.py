@@ -164,8 +164,7 @@ class VestigoHub:
             state = await self.client.state()
             self.data.receive(state)
         except VestigoAuthError:
-            self.data.set_reachable(False)
-            self.entry.async_start_reauth(self.hass)
+            self._key_ended()
         except (VestigoConnectionError, vol.Invalid) as err:
             self._misses += 1
             if self._misses == MISSES:
@@ -177,11 +176,21 @@ class VestigoHub:
                 await self._link()
             self._misses = 0
 
+    @callback
+    def _key_ended(self) -> None:
+        """Ask for a new key at once."""
+        self.data.set_reachable(False)
+        self.entry.async_start_reauth(self.hass)
+
     async def async_call(
         self, method: str, path: str, body: dict[str, Any] | None = None
     ) -> Any:
         """Have the server do something, and show what came of it."""
         assert self.client
-        answer = await self.client.call(method, f"homeassistant/{path}", body)
+        try:
+            answer = await self.client.call(method, f"homeassistant/{path}", body)
+        except VestigoAuthError:
+            self._key_ended()
+            raise
         await self.async_refresh()
         return answer

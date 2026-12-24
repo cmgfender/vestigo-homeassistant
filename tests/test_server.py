@@ -27,7 +27,7 @@ from homeassistant.components import automation
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import intent, issue_registry as ir
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.setup import async_setup_component
@@ -316,6 +316,16 @@ async def test_key_ended(hass: HomeAssistant, server: Server, entry, same) -> No
         server.now["id"] = "another"
     done = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
     assert done["reason"] == ("reauth_successful" if same else "another_library")
+
+
+async def test_key_ended_while_used(hass: HomeAssistant, server: Server, entry) -> None:
+    """An action finds out first: it says so, and a new key is asked for at once."""
+    server.fail["homeassistant/sync"] = VestigoAuthError("Unauthorized")
+    with pytest.raises(HomeAssistantError, match="no longer accepts"):
+        await hass.services.async_call("vestigo", "sync", blocking=True)
+    await hass.async_block_till_done()
+    (flow,) = hass.config_entries.flow.async_progress()
+    assert flow["context"]["source"] == "reauth"
 
 
 async def test_moves(hass: HomeAssistant, server: Server, entry) -> None:

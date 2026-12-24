@@ -16,7 +16,11 @@ def shown() -> Iterator[None]:
     """Turn a refusal into an error that is shown to whoever asked."""
     try:
         yield
-    except (VestigoConnectionError, VestigoAuthError) as err:
+    except VestigoAuthError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="key_ended"
+        ) from err
+    except VestigoConnectionError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="not_reached",
