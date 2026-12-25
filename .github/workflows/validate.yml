@@ -28,6 +28,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
-      - run: pip install pytest-homeassistant-custom-component
+          python-version: "3.14"
+      - run: pip install pytest-homeassistant-custom-component ruff mypy
+      - run: python scripts/requirements.py > /tmp/requirements.txt && pip install -r /tmp/requirements.txt
+      - run: ruff check custom_components scripts tests && ruff format --check .
+      - run: mypy custom_components/vestigo --ignore-missing-imports
       - run: python -m pytest

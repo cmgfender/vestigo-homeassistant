@@ -1,0 +1,72 @@
+blueprint:
+  name: "Vestigo: that's enough for today"
+  description: >-
+    Tells you when you are playing and have played long enough today, or when it is late.
+    Once per evening for each.
+  domain: automation
+  author: Vestigo
+  source_url: https://github.com/cmgfender/vestigo-homeassistant/blob/main/blueprints/automation/vestigo/long_enough.yaml
+  homeassistant:
+    min_version: 2026.7.0
+  input:
+    playing:
+      name: Playing
+      description: Vestigo's "Playing" sensor.
+      selector:
+        entity:
+          filter:
+            integration: vestigo
+            domain: binary_sensor
+    today:
+      name: Played today
+      description: Vestigo's "Played today" sensor.
+      selector:
+        entity:
+          filter:
+            integration: vestigo
+            domain: sensor
+            device_class: duration
+    hours:
+      name: Hours in a day
+      default: 3
+      selector:
+        number:
+          min: 0.5
+          max: 24
+          step: 0.5
+          unit_of_measurement: h
+    late:
+      name: It is late at
+      default: "23:00:00"
+      selector:
+        time:
+    tell:
+      name: Then do this
+      description: For example a notification. The variable "message" says why.
+      selector:
+        action:
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input today
+    above: !input hours
+    id: long
+  - trigger: time
+    at: !input late
+    id: late
+
+conditions:
+  - condition: state
+    entity_id: !input playing
+    state: "on"
+
+actions:
+  - variables:
+      today: !input today
+      message: >-
+        {% if trigger.id == 'late' %}It is {{ now().strftime('%H:%M') }} and you are still playing.
+        {%- else %}You have played {{ states(today) | float(0) | round(1) }} hours today.{% endif %}
+  - sequence: !input tell

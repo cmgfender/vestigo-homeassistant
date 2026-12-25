@@ -1,0 +1,176 @@
+start_timer:
+  fields:
+    game:
+      example: Example Quest
+      selector:
+        text:
+    game_id:
+      advanced: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    anyway:
+      default: false
+      selector:
+        boolean:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+pause_timer:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+resume_timer:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+stop_timer:
+  fields:
+    minutes:
+      selector:
+        number:
+          min: 1
+          max: 10080
+          unit_of_measurement: min
+          mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+discard_timer:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+log_play:
+  fields:
+    game:
+      example: Example Quest
+      selector:
+        text:
+    game_id:
+      advanced: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    minutes:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 10080
+          unit_of_measurement: min
+          mode: box
+    ended_at:
+      selector:
+        datetime:
+    note:
+      selector:
+        text:
+          multiline: true
+    anyway:
+      default: false
+      selector:
+        boolean:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+update_game:
+  fields:
+    game:
+      example: Example Quest
+      selector:
+        text:
+    game_id:
+      advanced: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    status:
+      selector:
+        select:
+          translation_key: status
+          options:
+            - backlog
+            - playing
+            - paused
+            - beaten
+            - completed
+            - dropped
+            - wishlist
+            - unset
+    rating:
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.5
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+answer_play:
+  fields:
+    play_id:
+      required: true
+      example: "0123456789ab"
+      selector:
+        text:
+    game:
+      example: Example Quest
+      selector:
+        text:
+    game_id:
+      advanced: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    not_a_game:
+      default: false
+      selector:
+        boolean:
+    anyway:
+      default: false
+      selector:
+        boolean:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+sync:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo
+
+find_game:
+  fields:
+    query:
+      required: true
+      example: quest
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: vestigo

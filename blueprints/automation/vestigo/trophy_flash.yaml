@@ -1,0 +1,64 @@
+blueprint:
+  name: "Vestigo: flash for a trophy"
+  description: >-
+    Flashes lights when you unlock a trophy or an achievement, and does anything else you
+    add. It can wait for the rare ones.
+  domain: automation
+  author: Vestigo
+  source_url: https://github.com/cmgfender/vestigo-homeassistant/blob/main/blueprints/automation/vestigo/trophy_flash.yaml
+  homeassistant:
+    min_version: 2026.7.0
+  input:
+    lights:
+      name: Lights
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            domain: light
+    rarity:
+      name: Only when at most this many players have it
+      description: 100 is every trophy. One whose rarity is not known counts as common.
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    more:
+      name: Do this too
+      description: >-
+        For example a notification. These can be used: trigger.name (the trophy),
+        trigger.title (the game), trigger.rarity.
+      default: []
+      selector:
+        action:
+
+mode: queued
+max: 5
+max_exceeded: silent
+
+variables:
+  lights: !input lights
+  rarity: !input rarity
+
+triggers:
+  - trigger: vestigo.trophy_unlocked
+
+conditions:
+  - condition: template
+    value_template: "{{ rarity | float >= 100 or trigger.rarity | default(100, true) | float <= rarity | float }}"
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ lights | count > 0 }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: !input lights
+        data:
+          flash: short
+        continue_on_error: true
+  - sequence: !input more

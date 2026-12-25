@@ -1,0 +1,87 @@
+blueprint:
+  name: "Vestigo: lights for a game"
+  description: >-
+    Sets the lights when you start playing, and puts them back as they were when you stop.
+  domain: automation
+  author: Vestigo
+  source_url: https://github.com/cmgfender/vestigo-homeassistant/blob/main/blueprints/automation/vestigo/game_lights.yaml
+  homeassistant:
+    min_version: 2026.7.0
+  input:
+    playing:
+      name: Playing
+      description: Vestigo's "Playing" sensor.
+      selector:
+        entity:
+          filter:
+            integration: vestigo
+            domain: binary_sensor
+    lights:
+      name: Lights
+      selector:
+        entity:
+          multiple: true
+          filter:
+            domain: light
+    brightness:
+      name: Brightness
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    dark_only:
+      name: Only when it is dark outside
+      default: true
+      selector:
+        boolean:
+    wait:
+      name: Wait before putting them back
+      description: Between two games there is often a moment with none.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 30
+          unit_of_measurement: min
+
+mode: single
+max_exceeded: silent
+
+variables:
+  dark_only: !input dark_only
+  wait: !input wait
+
+triggers:
+  - trigger: state
+    entity_id: !input playing
+    from: "off"
+    to: "on"
+
+conditions:
+  - condition: template
+    value_template: "{{ not dark_only or is_state('sun.sun', 'below_horizon') }}"
+
+actions:
+  - action: scene.create
+    data:
+      scene_id: "vestigo_before_{{ this.attributes.id | default('game', true) | slugify }}"
+      snapshot_entities: !input lights
+  - action: light.turn_on
+    target:
+      entity_id: !input lights
+    data:
+      brightness_pct: !input brightness
+      transition: 2
+  - wait_for_trigger:
+      - trigger: state
+        entity_id: !input playing
+        to: "off"
+        for:
+          minutes: !input wait
+  - action: scene.turn_on
+    target:
+      entity_id: "scene.vestigo_before_{{ this.attributes.id | default('game', true) | slugify }}"
+    data:
+      transition: 2

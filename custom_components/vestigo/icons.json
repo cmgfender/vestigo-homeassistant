@@ -1,15 +1,160 @@
 {
   "entity": {
     "binary_sensor": {
-      "playing": { "default": "mdi:controller-off", "state": { "on": "mdi:controller" } }
+      "playing": {
+        "default": "mdi:controller-off",
+        "state": {
+          "on": "mdi:controller"
+        }
+      },
+      "streak_kept": {
+        "default": "mdi:fire-off",
+        "state": {
+          "on": "mdi:fire"
+        }
+      },
+      "accounts": {
+        "default": "mdi:account-sync"
+      }
+    },
+    "button": {
+      "sync": {
+        "default": "mdi:sync"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "default": "mdi:calendar-star"
+      }
+    },
+    "event": {
+      "session": {
+        "default": "mdi:controller"
+      },
+      "trophy": {
+        "default": "mdi:trophy"
+      },
+      "news": {
+        "default": "mdi:party-popper"
+      },
+      "question": {
+        "default": "mdi:help-circle"
+      }
+    },
+    "media_player": {
+      "player": {
+        "default": "mdi:controller"
+      }
     },
     "sensor": {
-      "game": { "default": "mdi:gamepad-variant" },
-      "today": { "default": "mdi:calendar-today" },
-      "week": { "default": "mdi:calendar-week" },
-      "total": { "default": "mdi:timer-outline" },
-      "streak": { "default": "mdi:fire" },
-      "last_played": { "default": "mdi:history" }
+      "game": {
+        "default": "mdi:gamepad-variant"
+      },
+      "today": {
+        "default": "mdi:calendar-today"
+      },
+      "week": {
+        "default": "mdi:calendar-week"
+      },
+      "total": {
+        "default": "mdi:timer-outline"
+      },
+      "streak": {
+        "default": "mdi:fire"
+      },
+      "last_played": {
+        "default": "mdi:history"
+      },
+      "year": {
+        "default": "mdi:calendar"
+      },
+      "finished_this_year": {
+        "default": "mdi:flag-checkered"
+      },
+      "trophies_week": {
+        "default": "mdi:trophy"
+      },
+      "up_next": {
+        "default": "mdi:playlist-play"
+      },
+      "next_release": {
+        "default": "mdi:calendar-star"
+      },
+      "time_left": {
+        "default": "mdi:timer-sand"
+      },
+      "backlog": {
+        "default": "mdi:bookshelf"
+      },
+      "platform": {
+        "default": "mdi:controller-classic"
+      },
+      "energy": {
+        "default": "mdi:lightning-bolt"
+      }
+    }
+  },
+  "services": {
+    "start_timer": {
+      "service": "mdi:timer-play"
+    },
+    "pause_timer": {
+      "service": "mdi:timer-pause"
+    },
+    "resume_timer": {
+      "service": "mdi:timer-play"
+    },
+    "stop_timer": {
+      "service": "mdi:timer-stop"
+    },
+    "discard_timer": {
+      "service": "mdi:timer-remove"
+    },
+    "log_play": {
+      "service": "mdi:pencil-plus"
+    },
+    "update_game": {
+      "service": "mdi:pencil"
+    },
+    "answer_play": {
+      "service": "mdi:comment-question"
+    },
+    "sync": {
+      "service": "mdi:sync"
+    },
+    "find_game": {
+      "service": "mdi:magnify"
+    }
+  },
+  "triggers": {
+    "game_started": {
+      "trigger": "mdi:controller"
+    },
+    "session_ended": {
+      "trigger": "mdi:controller-off"
+    },
+    "trophy_unlocked": {
+      "trigger": "mdi:trophy"
+    },
+    "game_finished": {
+      "trigger": "mdi:flag-checkered"
+    },
+    "milestone_reached": {
+      "trigger": "mdi:party-popper"
+    },
+    "game_released": {
+      "trigger": "mdi:calendar-star"
+    },
+    "play_waiting": {
+      "trigger": "mdi:help-circle"
+    }
+  },
+  "conditions": {
+    "is_playing": {
+      "condition": "mdi:controller"
+    },
+    "played_at_least": {
+      "condition": "mdi:timer-outline"
     }
   }
 }

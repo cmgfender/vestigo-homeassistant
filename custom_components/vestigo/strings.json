@@ -1,30 +1,660 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Add Vestigo",
-        "description": "Home Assistant makes a private link for Vestigo to send to. You paste it into Vestigo on the next step."
+        "description": "Where do you use Vestigo?",
+        "menu_options": {
+          "server": "On a server",
+          "link": "On an iPhone, or with a private link"
+        }
+      },
+      "server": {
+        "title": "Your Vestigo server",
+        "description": "The address you open Vestigo with. On the next step you type a code into Vestigo.",
+        "data": {
+          "url": "Address",
+          "verify_ssl": "Check the certificate"
+        },
+        "data_description": {
+          "url": "For example http://192.168.1.10:7720",
+          "verify_ssl": "Turn this off for an https address with a certificate of your own."
+        }
+      },
+      "found": {
+        "title": "Vestigo was found",
+        "description": "Connect to the Vestigo server at {url}? On the next step you type a code into Vestigo."
+      },
+      "expired": {
+        "title": "The code has expired",
+        "description": "Nobody typed it into Vestigo. Get a new one?"
+      },
+      "link": {
+        "title": "A private link",
+        "description": "Home Assistant makes a private link for Vestigo to send to. You paste it into Vestigo on the next step. With a link Home Assistant shows what you play, but can't start the timer or log play."
+      },
+      "show_link": {
+        "title": "Your Vestigo link",
+        "description": "In Vestigo, open Settings › Home Assistant and paste this link:\n\n{links}\n\nKeep it private: anyone who has it can send to these entities."
+      },
+      "reauth_confirm": {
+        "title": "Connect to Vestigo again",
+        "description": "Vestigo at {url} no longer accepts Home Assistant's key. On the next step you type a new code into Vestigo."
       },
       "reconfigure": {
-        "title": "Your Vestigo link",
-        "description": "In Vestigo, open Settings › Report to other apps › Home Assistant and paste this link:\n\n{links}\n\nKeep it private: anyone who has it can send to these sensors."
+        "title": "Change the connection",
+        "description": "This Vestigo sends to a private link.",
+        "menu_options": {
+          "show_link": "Show the link again",
+          "server": "Connect to a Vestigo server instead"
+        }
+      },
+      "address": {
+        "title": "The server's address",
+        "description": "Change this when your Vestigo server has moved.",
+        "data": {
+          "url": "Address",
+          "verify_ssl": "Check the certificate"
+        },
+        "data_description": {
+          "url": "For example http://192.168.1.10:7720",
+          "verify_ssl": "Turn this off for an https address with a certificate of your own."
+        }
       }
     },
-    "create_entry": {
-      "default": "In Vestigo, open Settings › Report to other apps › Home Assistant, paste this link, and turn it on:\n\n{links}\n\nKeep it private: anyone who has it can send to these sensors. To see it again, choose Reconfigure."
+    "progress": {
+      "code": "Type this code into Vestigo, under Settings › Home Assistant:\n\n# {code}\n\nOr [open Vestigo with the code filled in]({link}). There you also choose whether Home Assistant may make changes."
     },
-    "abort": { "link_shown": "Nothing was changed." }
+    "create_entry": {
+      "default": "Vestigo is connected. To use a console or smart plug as a source of play, choose Add console on the integration's page.",
+      "link": "In Vestigo, open Settings › Home Assistant, paste this link, and turn it on:\n\n{links}\n\nKeep it private: anyone who has it can send to these entities. To see it again, choose Reconfigure."
+    },
+    "error": {
+      "cannot_connect": "No Vestigo server answered there. Check the address, and that Vestigo is running.",
+      "invalid_url": "This is no address. It looks like http://192.168.1.10:7720.",
+      "too_old": "This Vestigo server is too old for this. Update it, or use a private link."
+    },
+    "abort": {
+      "already_configured": "This Vestigo is already connected.",
+      "already_in_progress": "This Vestigo is being set up already.",
+      "another_library": "That is another Vestigo library. Add it as a new integration instead.",
+      "cannot_connect": "The Vestigo server did not answer. Try again.",
+      "link_shown": "Nothing was changed.",
+      "reauth_successful": "Vestigo is connected again.",
+      "reconfigure_successful": "The connection was changed.",
+      "too_old": "This Vestigo server is too old for this. Update it first."
+    }
+  },
+  "config_subentries": {
+    "console": {
+      "entry_type": "Console",
+      "initiate_flow": {
+        "user": "Add console",
+        "reconfigure": "Change console"
+      },
+      "step": {
+        "user": {
+          "title": "Add a console",
+          "description": "A console, or the smart plug it hangs on. When Vestigo has an account that counts its play, it looks what is on the moment the console goes on or off. Without one it asks which game it was. Nothing is counted twice, or without your answer.",
+          "data": {
+            "entity_id": "Device",
+            "console": "Console",
+            "watts": "On from",
+            "energy_entity": "Energy sensor"
+          },
+          "data_description": {
+            "entity_id": "What tells that the console is on: a media player, a switch, a power sensor.",
+            "console": "Which console it is.",
+            "watts": "Only for a power sensor: from this power on, the console counts as on.",
+            "energy_entity": "Optional: measures what each game used."
+          }
+        },
+        "reconfigure": {
+          "title": "Change the console",
+          "description": "A console, or the smart plug it hangs on. When Vestigo has an account that counts its play, it looks what is on the moment the console goes on or off. Without one it asks which game it was. Nothing is counted twice, or without your answer.",
+          "data": {
+            "entity_id": "Device",
+            "console": "Console",
+            "watts": "On from",
+            "energy_entity": "Energy sensor"
+          },
+          "data_description": {
+            "entity_id": "What tells that the console is on: a media player, a switch, a power sensor.",
+            "console": "Which console it is.",
+            "watts": "Only for a power sensor: from this power on, the console counts as on.",
+            "energy_entity": "Optional: measures what each game used."
+          }
+        }
+      },
+      "error": {
+        "already_watched": "This device is already watched."
+      },
+      "abort": {
+        "cannot_connect": "The Vestigo server did not answer. Try again.",
+        "reconfigure_successful": "The console was changed."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Your history",
+        "data": {
+          "statistics": "Add my past days to the statistics",
+          "calendar_sessions": "Show what I played in the calendar"
+        },
+        "data_description": {
+          "statistics": "The hours of every day Vestigo tracked, for statistics graphs that begin before Home Assistant did.",
+          "calendar_sessions": "Sessions known to their time, next to the releases you wait for."
+        }
+      }
+    }
   },
   "entity": {
-    "binary_sensor": { "playing": { "name": "Playing" } },
+    "binary_sensor": {
+      "playing": {
+        "name": "Playing"
+      },
+      "streak_kept": {
+        "name": "Streak kept today"
+      },
+      "accounts": {
+        "name": "Accounts"
+      }
+    },
+    "button": {
+      "sync": {
+        "name": "Sync now"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "name": "Games"
+      }
+    },
+    "event": {
+      "session": {
+        "name": "Session",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "started": "Started",
+              "ended": "Ended"
+            }
+          }
+        }
+      },
+      "trophy": {
+        "name": "Trophy",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "unlocked": "Unlocked"
+            }
+          }
+        }
+      },
+      "news": {
+        "name": "News",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "beaten": "Game beaten",
+              "completed": "Game completed",
+              "milestone": "Milestone reached",
+              "release_tomorrow": "Comes out tomorrow",
+              "release_today": "Comes out today"
+            }
+          }
+        }
+      },
+      "question": {
+        "name": "Question",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "asked": "Which game was it?"
+            }
+          }
+        }
+      }
+    },
+    "media_player": {
+      "player": {
+        "name": "Player"
+      }
+    },
     "sensor": {
-      "game": { "name": "Now playing" },
-      "today": { "name": "Played today" },
-      "week": { "name": "Played in the last 7 days" },
-      "total": { "name": "Played in all" },
-      "streak": { "name": "Streak" },
-      "last_played": { "name": "Last played" },
-      "updated": { "name": "Last update" }
+      "game": {
+        "name": "Now playing"
+      },
+      "today": {
+        "name": "Played today"
+      },
+      "week": {
+        "name": "Played in the last 7 days"
+      },
+      "total": {
+        "name": "Played in all"
+      },
+      "streak": {
+        "name": "Streak"
+      },
+      "last_played": {
+        "name": "Last played"
+      },
+      "updated": {
+        "name": "Last update"
+      },
+      "year": {
+        "name": "Played this year"
+      },
+      "finished_this_year": {
+        "name": "Finished this year"
+      },
+      "trophies_week": {
+        "name": "Trophies in the last 7 days"
+      },
+      "up_next": {
+        "name": "Up next"
+      },
+      "next_release": {
+        "name": "Next release"
+      },
+      "next_release_date": {
+        "name": "Next release date"
+      },
+      "time_left": {
+        "name": "Time left in this game"
+      },
+      "backlog": {
+        "name": "Backlog"
+      },
+      "platform": {
+        "name": "Played on {platform}"
+      },
+      "energy": {
+        "name": "Gaming energy"
+      }
+    }
+  },
+  "exceptions": {
+    "changes_off": {
+      "message": "Vestigo does not let Home Assistant make changes. Turn it on in Vestigo under Settings › Home Assistant."
+    },
+    "key_ended": {
+      "message": "Vestigo no longer accepts Home Assistant's key."
+    },
+    "no_server": {
+      "message": "This needs a Vestigo server that is connected. A private link can only show what you play."
+    },
+    "not_reached": {
+      "message": "Vestigo could not be reached: {error}"
+    },
+    "nothing_to_change": {
+      "message": "Give a status or a rating."
+    },
+    "refused": {
+      "message": "{error}"
+    },
+    "which_game": {
+      "message": "Give a game, or its number."
+    },
+    "which_server": {
+      "message": "You have more than one Vestigo. Say which one."
+    }
+  },
+  "issues": {
+    "account_failed": {
+      "title": "Vestigo can't read {platform}",
+      "description": "The last sync of {name} on {platform} failed, so new play is missing. Open Vestigo to see why, or sign in again."
+    },
+    "account_ending": {
+      "title": "Your {platform} sign-in ends soon",
+      "description": "The sign-in of {name} on {platform} ends on {when}. Sign in again in Vestigo so syncing doesn't stop."
+    },
+    "which_game": {
+      "title": "What did you play on {console}?",
+      "fix_flow": {
+        "step": {
+          "game": {
+            "title": "What did you play on {console}?",
+            "description": "It was on for {minutes} minutes. Nothing is counted until you answer. {error}",
+            "data": {
+              "game": "Game"
+            },
+            "data_description": {
+              "game": "Pick one, or type the name of another game in your library."
+            }
+          }
+        },
+        "error": {
+          "refused": "Vestigo did not take this."
+        }
+      }
+    }
+  },
+  "selector": {
+    "status": {
+      "options": {
+        "backlog": "Backlog",
+        "playing": "Playing",
+        "paused": "Paused",
+        "beaten": "Beaten",
+        "completed": "Completed",
+        "dropped": "Dropped",
+        "wishlist": "Wishlist",
+        "unset": "No status"
+      }
+    },
+    "when": {
+      "options": {
+        "today": "On the day",
+        "tomorrow": "The day before"
+      }
+    },
+    "period": {
+      "options": {
+        "today": "Today",
+        "week": "In the last 7 days"
+      }
+    }
+  },
+  "services": {
+    "start_timer": {
+      "name": "Start the play timer",
+      "description": "Starts timing a game.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Its name, or part of it. When several games fit, the error lists them."
+        },
+        "game_id": {
+          "name": "Game number",
+          "description": "Instead of the name: the number at the end of the game's address in Vestigo."
+        },
+        "anyway": {
+          "name": "Count it anyway",
+          "description": "Do it even when a linked account already counts this game's hours."
+        },
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "pause_timer": {
+      "name": "Pause the play timer",
+      "description": "Pauses the timer.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "resume_timer": {
+      "name": "Resume the play timer",
+      "description": "Carries on after a pause.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "stop_timer": {
+      "name": "Stop the play timer",
+      "description": "Stops the timer and saves the time as a session.",
+      "fields": {
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long you really played, when the timer ran on."
+        },
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "discard_timer": {
+      "name": "Discard the play timer",
+      "description": "Stops the timer without saving anything.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "log_play": {
+      "name": "Log play",
+      "description": "Adds play by hand. It can be undone in Vestigo.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Its name, or part of it. When several games fit, the error lists them."
+        },
+        "game_id": {
+          "name": "Game number",
+          "description": "Instead of the name: the number at the end of the game's address in Vestigo."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long you played."
+        },
+        "ended_at": {
+          "name": "Ended at",
+          "description": "When you stopped. Now, when left empty."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Kept with the session."
+        },
+        "anyway": {
+          "name": "Count it anyway",
+          "description": "Do it even when a linked account already counts this game's hours."
+        },
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "update_game": {
+      "name": "Update a game",
+      "description": "Sets a game's status or rating.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Its name, or part of it. When several games fit, the error lists them."
+        },
+        "game_id": {
+          "name": "Game number",
+          "description": "Instead of the name: the number at the end of the game's address in Vestigo."
+        },
+        "status": {
+          "name": "Status",
+          "description": "Its new status."
+        },
+        "rating": {
+          "name": "Rating",
+          "description": "From 0 to 10."
+        },
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "answer_play": {
+      "name": "Say which game it was",
+      "description": "Answers Vestigo's question about a console that was on.",
+      "fields": {
+        "play_id": {
+          "name": "Play",
+          "description": "The play_id of the question."
+        },
+        "game": {
+          "name": "Game",
+          "description": "Its name, or part of it. When several games fit, the error lists them."
+        },
+        "game_id": {
+          "name": "Game number",
+          "description": "Instead of the name: the number at the end of the game's address in Vestigo."
+        },
+        "not_a_game": {
+          "name": "Not a game",
+          "description": "It was no play: forget it."
+        },
+        "anyway": {
+          "name": "Count it anyway",
+          "description": "Do it even when a linked account already counts this game's hours."
+        },
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "sync": {
+      "name": "Sync now",
+      "description": "Has Vestigo read every account now.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    },
+    "find_game": {
+      "name": "Find a game",
+      "description": "Looks up games in your library by name.",
+      "fields": {
+        "query": {
+          "name": "Name",
+          "description": "The name, or part of it."
+        },
+        "config_entry_id": {
+          "name": "Vestigo",
+          "description": "Which one, when you have more than one."
+        }
+      }
+    }
+  },
+  "triggers": {
+    "game_started": {
+      "name": "Game started",
+      "description": "Triggers when a game is started.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Only this game: its name, or part of it. Leave empty for any."
+        },
+        "platform": {
+          "name": "Platform",
+          "description": "Only on this platform, such as Steam or PlayStation. Leave empty for any."
+        }
+      }
+    },
+    "session_ended": {
+      "name": "Session ended",
+      "description": "Triggers when a game is stopped.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Only this game: its name, or part of it. Leave empty for any."
+        },
+        "platform": {
+          "name": "Platform",
+          "description": "Only on this platform, such as Steam or PlayStation. Leave empty for any."
+        },
+        "minutes": {
+          "name": "At least",
+          "description": "Only after this many minutes."
+        }
+      }
+    },
+    "trophy_unlocked": {
+      "name": "Trophy unlocked",
+      "description": "Triggers when a trophy or achievement is unlocked.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Only this game: its name, or part of it. Leave empty for any."
+        },
+        "platform": {
+          "name": "Platform",
+          "description": "Only on this platform, such as Steam or PlayStation. Leave empty for any."
+        },
+        "rarity": {
+          "name": "Rarity at most",
+          "description": "Only when at most this share of players have it."
+        }
+      }
+    },
+    "game_finished": {
+      "name": "Game finished",
+      "description": "Triggers when a game is beaten or completed.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Only this game: its name, or part of it. Leave empty for any."
+        }
+      }
+    },
+    "milestone_reached": {
+      "name": "Milestone reached",
+      "description": "Triggers at a milestone, such as 1,000 hours."
+    },
+    "game_released": {
+      "name": "Game comes out",
+      "description": "Triggers when a game on your wishlist comes out.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Only this game: its name, or part of it. Leave empty for any."
+        },
+        "when": {
+          "name": "When",
+          "description": "On the day, or the day before."
+        }
+      }
+    },
+    "play_waiting": {
+      "name": "Vestigo asks which game it was",
+      "description": "Triggers when a console was on that no account reports."
+    }
+  },
+  "conditions": {
+    "is_playing": {
+      "name": "A game is being played",
+      "description": "Tests if a game is on now.",
+      "fields": {
+        "game": {
+          "name": "Game",
+          "description": "Only this game: its name, or part of it. Leave empty for any."
+        },
+        "platform": {
+          "name": "Platform",
+          "description": "Only on this platform, such as Steam or PlayStation. Leave empty for any."
+        }
+      }
+    },
+    "played_at_least": {
+      "name": "Played at least",
+      "description": "Tests how much was played.",
+      "fields": {
+        "minutes": {
+          "name": "Minutes",
+          "description": "At least this many."
+        },
+        "period": {
+          "name": "Period",
+          "description": "Today, or in the last 7 days."
+        }
+      }
     }
   }
 }

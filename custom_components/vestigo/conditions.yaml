@@ -1,0 +1,29 @@
+is_playing:
+  fields:
+    game:
+      selector:
+        text:
+    platform:
+      selector:
+        text:
+
+played_at_least:
+  fields:
+    minutes:
+      required: true
+      default: 120
+      selector:
+        number:
+          min: 1
+          max: 10080
+          unit_of_measurement: min
+          mode: box
+    period:
+      required: true
+      default: today
+      selector:
+        select:
+          translation_key: period
+          options:
+            - today
+            - week
