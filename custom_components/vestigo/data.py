@@ -220,6 +220,7 @@ class VestigoData:
         # what was told, so nothing is told twice: None before the first state
         self._told: list[str] | None = None
         self._library: str | None = None
+        self.hours_from: str | None = None
         # Active sessions are separate from the per-game energy totals.
         self._sessions: dict[str, dict[str, Any]] = {}
         # kilowatt-hours: in all, and by game (see consoles.py)
@@ -237,6 +238,7 @@ class VestigoData:
                 self.state = None
             self._told = saved.get("told")
             self._library = saved.get("library")
+            self.hours_from = saved.get("hours_from")
             self._sessions = saved.get("sessions") or {}
             # Version 1.0 stored a single session under its game ID. Keep
             # its meter reading and the original timer across an upgrade.
@@ -310,6 +312,7 @@ class VestigoData:
             "received": self.received.isoformat(),
             "told": self._told,
             "library": self._library,
+            "hours_from": self.hours_from,
             "sessions": self._sessions,
             "energy": self.energy,
         }

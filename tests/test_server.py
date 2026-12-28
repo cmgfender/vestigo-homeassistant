@@ -1183,3 +1183,68 @@ async def test_history(recorder_mock, hass: HomeAssistant, server: Server) -> No
         statistics_during_period, hass, since, None, {name}, "day", None, {"change"}
     )
     assert rows[name][0]["change"] == 1
+
+
+async def test_history_corrections(recorder_mock, entry) -> None:
+    """Moving the first play or removing every play also corrects old days."""
+    from custom_components.vestigo.statistics import DailyHours
+
+    hub = entry.runtime_data
+    with (
+        patch.object(hub.client, "days", new_callable=AsyncMock) as days,
+        patch(
+            "homeassistant.components.recorder.statistics.async_add_external_statistics"
+        ) as submit,
+    ):
+        days.return_value = [{"day": "2026-05-01", "minutes": 90}]
+        await DailyHours(hub).send()
+        assert hub.data._saved()["hours_from"] == "2026-05-01"
+
+        hours = DailyHours(hub)
+        days.return_value = [{"day": "2026-05-03", "minutes": 90}]
+        await hours.send()
+        rows = submit.call_args.args[2]
+        assert [row["state"] for row in rows[:3]] == [0, 0, 1.5]
+        assert rows[-1]["sum"] == 1.5
+
+        days.return_value = []
+        await hours.send()
+        rows = submit.call_args.args[2]
+        assert len(rows) >= 3
+        assert all(row["state"] == row["sum"] == 0 for row in rows)
+        await hours.send()
+        assert submit.call_count == 3
+
+
+async def test_history_incomplete_or_failed(recorder_mock, entry) -> None:
+    """Leave good history intact on bad input and retry a failed submission."""
+    from custom_components.vestigo.statistics import DailyHours
+
+    hub = entry.runtime_data
+    hours = DailyHours(hub)
+    with (
+        patch.object(hub.client, "days", new_callable=AsyncMock) as days,
+        patch(
+            "homeassistant.components.recorder.statistics.async_add_external_statistics"
+        ) as submit,
+    ):
+        valid = {"day": "2026-05-01", "minutes": 60}
+        for bad in (
+            valid,
+            {"day": "2026-05-32", "minutes": 1},
+            {"day": "2026-05-02", "minutes": -1},
+            {"day": "2026-05-02", "minutes": True},
+            {"day": "2026-05-02"},
+        ):
+            days.return_value = [valid, bad]
+            await hours.send()
+        submit.assert_not_called()
+
+        days.return_value = [valid]
+        submit.side_effect = RuntimeError("Recorder unavailable")
+        with pytest.raises(RuntimeError, match="Recorder unavailable"):
+            await hours.send()
+        submit.side_effect = None
+        await hours.send()
+        assert submit.call_count == 2
+        assert submit.call_args.args[2][-1]["sum"] == 1
