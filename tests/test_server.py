@@ -442,7 +442,10 @@ async def test_what_happened(
     trophy = hass.states.get("event.vestigo_trophy")
     assert trophy.attributes["event_type"] == "unlocked"
     assert trophy.attributes["name"] == "First Steps"
-    freezer.tick(timedelta(minutes=30))
+    # A live game receives a heartbeat before the 25-minute timeout.
+    freezer.tick(timedelta(minutes=15))
+    await push(hass, entry, playing=[GAME], news=[TROPHY])
+    freezer.tick(timedelta(minutes=15))
     await push(hass, entry, news=[TROPHY])
     assert happened[-1][:2] == ("session", "ended")
     assert happened[-1][2]["minutes"] == 60
@@ -1039,6 +1042,30 @@ async def test_shared_meter(
     assert energy["total"] == pytest.approx(0.8)
     assert energy["games"]["7"]["kwh"] == pytest.approx(0.8)
     assert len(energy["games"]) == 1
+
+
+async def test_expired_meter(hass: HomeAssistant, server: Server, freezer) -> None:
+    """A plug used while offline cannot tell how much either player used."""
+    freezer.move_to(NOW)
+    kwh = {"unit_of_measurement": "kWh"}
+    hass.states.async_set("sensor.plug", "120")
+    hass.states.async_set("sensor.meter", "10", kwh)
+    options = {
+        "entity_id": "sensor.plug",
+        "console": "pc",
+        "energy_entity": "sensor.meter",
+    }
+    entry = await connect(hass, **console(**options, watts=30))
+    await push(hass, entry, playing=[player(1), player(2)])
+    data = entry.runtime_data.data
+    events = []
+    data.listen_news(lambda _, k, e: events.append((k, e)))
+    freezer.tick(timedelta(hours=8))
+    hass.states.async_set("sensor.meter", "100", kwh)
+    data.receive(STATE)
+    assert [(k, e["minutes"]) for k, e in events] == [("ended", 30), ("ended", 30)]
+    assert all("energy_kwh" not in e for _, e in events)
+    assert data.energy["total"] == 0
 
 
 async def test_console_and_energy(hass: HomeAssistant, server: Server, freezer) -> None:
