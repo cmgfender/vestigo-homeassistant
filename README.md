@@ -85,6 +85,8 @@ Look at the `players` attribute on `sensor.vestigo_now_playing` to see everyone 
 
 Use **Queued** mode for automations that should run for every player. Home Assistant's default **Single** mode can skip a second trigger while the first action is running. For lights that should stay on until everyone stops, use `binary_sensor.vestigo_playing`. In the `players` list, only the timer row has a `timer_id`. A timer for the same game does not count as another person in Assist.
 
+If you have several Vestigo libraries, use `{{ trigger.config_entry_id }}` for the action's `config_entry_id` alongside the timer ID. Account numbers belong to one library, so match players by both library and account. A private link can report a game but cannot control timers.
+
 Older servers can show more than one player. Update the server for account names and reliable identification when the games and start times are identical.
 
 ### Protect a timer in a delayed action

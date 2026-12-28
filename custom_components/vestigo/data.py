@@ -208,6 +208,7 @@ class VestigoData:
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Start with nothing received."""
         self.hass = hass
+        self._entry_id = entry_id
         self.state: dict[str, Any] | None = None
         self.received: datetime | None = None
         self.reachable = True
@@ -508,6 +509,9 @@ class VestigoData:
             for k, v in about.items()
             if k not in ("id", "type", "how", "meter", "played")
         } | ({"play_id": about["id"]} if what == EVENT_QUESTION else {})
+        # IDs are local to a library. Only the receiving entry can say
+        # which server an automation should send a timer action back to.
+        about["config_entry_id"] = self._entry_id
         for listener in list(self._news_listeners):
             listener(what, kind, about)
 

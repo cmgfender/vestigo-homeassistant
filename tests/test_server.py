@@ -826,6 +826,7 @@ async def test_queued_automation(hass: HomeAssistant, entry) -> None:
         "event_data": {
             "kind": "{{ trigger.kind }}",
             "key": "{{ trigger.session_key or trigger.timer_id }}",
+            "library": "{{ trigger.config_entry_id }}",
         },
     }
     rule = {
@@ -843,6 +844,7 @@ async def test_queued_automation(hass: HomeAssistant, entry) -> None:
     await push(hass, entry, playing=[player(1), player(2), timed], timer=TIMER)
     await push(hass, entry, playing=[player(2), timed], timer=TIMER)
     await push(hass, entry)
+    assert {e.data["library"] for e in ran} == {entry.entry_id}
     assert [(e.data["kind"], e.data["key"]) for e in ran] == [
         ("started", "play-1"),
         ("started", "play-2"),
@@ -851,6 +853,44 @@ async def test_queued_automation(hass: HomeAssistant, entry) -> None:
         ("ended", "play-2"),
         ("ended", "timer-a"),
     ]
+
+
+async def test_same_ids_in_two_libraries(
+    hass: HomeAssistant, server: Server, entry
+) -> None:
+    """Two local account IDs, game IDs and timer IDs can all coincide."""
+    other = MockConfigEntry(
+        domain="vestigo",
+        title="Second",
+        unique_id="second",
+        data={**entry.data, "webhook_id": "other", "url": "http://example.org"},
+    )
+    other.add_to_hass(hass)
+    server.now["id"] = "second"
+    assert await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    events = []
+    timed = {**GAME, "timer": True}
+    for home in (entry, other):
+        home.runtime_data.data.listen_news(lambda _, k, e: events.append(e))
+        await push(
+            hass, home, id=home.unique_id, playing=[player(1), timed], timer=TIMER
+        )
+    assert [e["config_entry_id"] for e in events] == [
+        entry.entry_id,
+        entry.entry_id,
+        other.entry_id,
+        other.entry_id,
+    ]
+    call = hass.services.async_call
+    with pytest.raises(ServiceValidationError):
+        await call("vestigo", "pause_timer", {"timer_id": TIMER["id"]}, blocking=True)
+    assert server.did("timer/pause") == []
+    target = {key: events[-1][key] for key in ("config_entry_id", "timer_id")}
+    with patch.object(entry.runtime_data, "async_call") as wrong:
+        await call("vestigo", "pause_timer", target, blocking=True)
+        wrong.assert_not_called()
+    assert server.did("timer/pause") == [{"id": TIMER["id"]}]
 
 
 async def test_voice(hass: HomeAssistant, server: Server) -> None:
