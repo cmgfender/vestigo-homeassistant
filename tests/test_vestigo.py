@@ -166,6 +166,8 @@ async def test_restart_and_removal(
         {**STATE, "today_minutes": -1},
         {**STATE, "today_minutes": "nan"},
         {**STATE, "playing": [{}]},
+        {**STATE, "timer": {"id": "a" * 256, "title": "Quest"}},
+        {**STATE, "timer": {"id": "", "title": "Quest"}},
         {**STATE, "streak_days": "many"},
     ],
 )

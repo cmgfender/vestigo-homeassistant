@@ -51,8 +51,11 @@ def played(hass: HomeAssistant, period: str) -> str:
 def now_playing(hass: HomeAssistant) -> str:
     """What is on."""
     data = async_get_hub(hass).data
-    if data.playing:
-        names = [g["title"] for g in data.playing]
+    if playing := data.playing:
+        names = list(dict.fromkeys(g["title"] for g in playing))
+        accounts = {g["account_id"] for g in playing if g["account_id"] is not None}
+        if len(names) == 1 and len(accounts) > 1:
+            return f"{len(accounts)} people are playing {names[0]}."
         return (
             f"{' and '.join(names)} {'is' if len(names) == 1 else 'are'} being played."
         )

@@ -248,11 +248,14 @@ class GameSensor(VestigoEntity, SensorEntity):
         first = playing[0] if playing else {}
         accounts = self.data.state["accounts"] if self.data.state else []
         names = {a["id"]: a["name"] for a in accounts}
+        timer_id = self.data.timer["id"] if self.data.timer else None
         return {
             "players": [
                 {
                     "account_id": game["account_id"],
                     "player": names.get(game["account_id"]),
+                    "game_id": game["game_id"],
+                    "timer_id": timer_id if game["timer"] else None,
                     "title": game["title"],
                     "platform": game["platform"],
                     "since": game["since"],
@@ -260,7 +263,7 @@ class GameSensor(VestigoEntity, SensorEntity):
                 }
                 for game in playing
             ],
-            "timer_id": self.data.timer["id"] if self.data.timer else None,
+            "timer_id": timer_id,
             "platform": first.get("platform"),
             "since": first.get("since"),
             "games": [game["title"] for game in playing],

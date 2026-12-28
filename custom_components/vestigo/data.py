@@ -121,7 +121,7 @@ PAYLOAD = _part(
         _optional("changes", False): bool,
         _optional("timer"): _maybe(
             {
-                vol.Required("id"): _text,
+                vol.Required("id"): vol.All(str, vol.Length(min=1, max=255)),
                 **GAME,
                 _optional("cover"): _cover,
                 _optional("paused", False): bool,
@@ -413,6 +413,30 @@ class VestigoData:
                 return True
         return False
 
+    def _adopt_session(
+        self, key: str, game: dict[str, Any], playing: dict[str, dict[str, Any]]
+    ) -> None:
+        """Carry one anonymous start across a server or integration update."""
+        if game["timer"]:
+            return
+        for old, previous in list(self._sessions.items()):
+            # Version 1.0 saved one start per game. A newer integration on
+            # an older server can already have several anonymous starts.
+            if old in playing or previous["timer"] or previous.get("session_key"):
+                continue
+            legacy = old.startswith("legacy:") and game["session_key"]
+            if old != _key(game) and not legacy:
+                continue
+            if (
+                _key(previous) == _key(game)
+                and previous["game_id"] == game["game_id"]
+                and previous["platform_id"] == game["platform_id"]
+                and previous.get("account_id") in (None, game["account_id"])
+                and (not game["since"] or previous["since"] == game["since"])
+            ):
+                self._sessions[key] = self._sessions.pop(old)
+                return
+
     @callback
     def _tell_sessions(self) -> None:
         """Tell which games were started and which were stopped."""
@@ -422,11 +446,8 @@ class VestigoData:
         timer = self.timer
         names = {a["id"]: a["name"] for a in self.state["accounts"]}
         for key, game in playing.items():
-            old = _key(game)
-            if old in self._sessions and key not in self._sessions:
-                previous = self._sessions[old]
-                if not previous["timer"] and not game["timer"]:
-                    self._sessions[key] = self._sessions.pop(old)
+            if key not in self._sessions:
+                self._adopt_session(key, game, playing)
             if key in self._sessions:
                 # A game may have matched the library since it first appeared.
                 self._sessions[key].update(

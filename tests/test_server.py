@@ -572,12 +572,46 @@ async def test_old_server_keeps_both_rows(hass: HomeAssistant, entry) -> None:
     assert events == ["started", "started", "ended", "ended"]
 
 
+async def test_upgrade_during_shared_game(hass: HomeAssistant, entry) -> None:
+    """A server starting to send player IDs must not replay a single start."""
+    events = []
+    entry.runtime_data.data.listen_news(lambda _, k, e: events.append((k, e)))
+    await push(hass, entry, playing=[GAME, GAME])
+    await push(hass, entry, playing=[player(2), player(1)])
+    await push(hass, entry, playing=[player(1), player(2)])
+    assert [k for k, _ in events] == ["started", "started"]
+    await push(hass, entry, playing=[player(2)])
+    assert events[-1][0] == "ended"
+    assert events[-1][1]["account_id"] == 1
+    await push(hass, entry)
+    assert events[-1][1]["account_id"] == 2
+    assert len(events) == 4
+
+
+@pytest.mark.parametrize("same", [True, False])
+async def test_upgrade_from_one_start(hass: HomeAssistant, entry, same) -> None:
+    """A game ID from 1.0 alone is not enough to identify the same play."""
+    data = entry.runtime_data.data
+    await push(hass, entry, playing=[GAME])
+    data._sessions = {"7": next(iter(data._sessions.values()))}
+    events = []
+    data.listen_news(lambda _, k, e: events.append(k))
+    current = player(1)
+    if not same:
+        current["since"] = NOW
+    await push(hass, entry, playing=[current])
+    assert events == ([] if same else ["ended", "started"])
+
+
 async def test_timer_does_not_hold_a_player(hass: HomeAssistant, entry) -> None:
     """A paused timer belongs only to its own session."""
     events = []
     entry.runtime_data.data.listen_news(lambda *e: events.append(e))
     timed = {**GAME, "timer": True}
     await push(hass, entry, playing=[timed, player(1)], timer=TIMER)
+    players = hass.states.get("sensor.vestigo_now_playing").attributes["players"]
+    assert [p["timer_id"] for p in players] == [TIMER["id"], None]
+    assert [p["game_id"] for p in players] == [7, 7]
     await push(hass, entry, timer={**TIMER, "paused": True, "minutes": 19})
     assert events[-1][1] == "ended"
     assert events[-1][2]["account_id"] == 1
@@ -625,6 +659,13 @@ async def test_timer_identity(
             blocking=True,
         )
     assert len(server.did(path)) == 1
+    await call(
+        "vestigo",
+        f"{action}_timer",
+        {**extra, "timer_id": "timer-b"},
+        blocking=True,
+    )
+    assert server.did(path)[-1] == {"id": "timer-b", **extra}
     assert server.did("timer") == []
 
 
@@ -777,6 +818,41 @@ async def test_triggers_and_conditions(
     assert ran[0].data["title"] == "Example Quest"
 
 
+async def test_queued_automation(hass: HomeAssistant, entry) -> None:
+    """The same automation can match each start and end, even in one push."""
+    ran = async_capture_events(hass, "runs")
+    event = {
+        "event": "runs",
+        "event_data": {
+            "kind": "{{ trigger.kind }}",
+            "key": "{{ trigger.session_key or trigger.timer_id }}",
+        },
+    }
+    rule = {
+        "alias": "Every play",
+        "mode": "queued",
+        "triggers": [
+            {"trigger": "vestigo.game_started"},
+            {"trigger": "vestigo.session_ended"},
+        ],
+        "actions": [event],
+    }
+    assert await async_setup_component(hass, automation.DOMAIN, {"automation": [rule]})
+    await hass.async_block_till_done()
+    timed = {**GAME, "timer": True}
+    await push(hass, entry, playing=[player(1), player(2), timed], timer=TIMER)
+    await push(hass, entry, playing=[player(2), timed], timer=TIMER)
+    await push(hass, entry)
+    assert [(e.data["kind"], e.data["key"]) for e in ran] == [
+        ("started", "play-1"),
+        ("started", "play-2"),
+        ("started", "timer-a"),
+        ("ended", "play-1"),
+        ("ended", "play-2"),
+        ("ended", "timer-a"),
+    ]
+
+
 async def test_voice(hass: HomeAssistant, server: Server) -> None:
     """Assist answers, in words that can be spoken."""
     assert await async_setup_component(hass, "homeassistant", {})
@@ -802,6 +878,11 @@ async def test_voice(hass: HomeAssistant, server: Server) -> None:
         "The timer is on for Example Quest."
     )
     assert server.did("timer/start") == [{"game": "Example Quest"}]
+    await push(hass, entry, playing=[player(1), player(2)])
+    assert await ask("What am I playing?") == "2 people are playing Example Quest."
+    timed = {**GAME, "timer": True}
+    await push(hass, entry, playing=[timed, player(1)], timer=TIMER)
+    assert await ask("What am I playing?") == "Example Quest is being played."
     await push(hass, entry, timer=TIMER)
     assert await ask("stop the game timer") == (
         "Saved 1 hour and 15 minutes of Example Quest."

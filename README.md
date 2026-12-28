@@ -83,6 +83,8 @@ Actions: `vestigo.start_timer`, `pause_timer`, `resume_timer`, `stop_timer`, `di
 
 Look at the `players` attribute on `sensor.vestigo_now_playing` to see everyone playing. Each person has their own start and end event, even on the same game. Use `trigger.account_id` for a particular account, `trigger.player` for its display name when available, and `trigger.session_key` to match the start to the end. One shared console meter contributes its energy once, when the last player leaves that game.
 
+Use **Queued** mode for automations that should run for every player. Home Assistant's default **Single** mode can skip a second trigger while the first action is running. For lights that should stay on until everyone stops, use `binary_sensor.vestigo_playing`. In the `players` list, only the timer row has a `timer_id`. A timer for the same game does not count as another person in Assist.
+
 Older servers can show more than one player. Update the server for account names and reliable identification when the games and start times are identical.
 
 ### Protect a timer in a delayed action
