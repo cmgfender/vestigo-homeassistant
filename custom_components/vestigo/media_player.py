@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .api import VestigoError
 from .entity import VestigoEntity
 from .errors import shown
 from .hub import VestigoConfigEntry
@@ -112,20 +113,24 @@ class VestigoPlayer(VestigoEntity, MediaPlayerEntity):
         """When that was."""
         return self.data.received if self._now else None
 
+    async def _control_timer(self, action: str) -> None:
+        """Do not let a stale player button change a timer behind another game."""
+        with shown():
+            if not self._timer:
+                raise VestigoError("The player is no longer showing that timer.")
+            await self.hub.async_call("POST", f"timer/{action}")
+
     async def async_media_play(self) -> None:
         """Carry on with the timer."""
-        with shown():
-            await self.hub.async_call("POST", "timer/resume")
+        await self._control_timer("resume")
 
     async def async_media_pause(self) -> None:
         """Pause the timer."""
-        with shown():
-            await self.hub.async_call("POST", "timer/pause")
+        await self._control_timer("pause")
 
     async def async_media_stop(self) -> None:
         """Stop the timer and save the session."""
-        with shown():
-            await self.hub.async_call("POST", "timer/stop")
+        await self._control_timer("stop")
 
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any

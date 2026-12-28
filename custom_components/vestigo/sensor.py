@@ -246,7 +246,21 @@ class GameSensor(VestigoEntity, SensorEntity):
         """Where and since when, and everything being played when it is more than one."""
         playing = self.data.playing
         first = playing[0] if playing else {}
+        accounts = self.data.state["accounts"] if self.data.state else []
+        names = {a["id"]: a["name"] for a in accounts}
         return {
+            "players": [
+                {
+                    "account_id": game["account_id"],
+                    "player": names.get(game["account_id"]),
+                    "title": game["title"],
+                    "platform": game["platform"],
+                    "since": game["since"],
+                    "session_key": game["session_key"],
+                }
+                for game in playing
+            ],
+            "timer_id": self.data.timer["id"] if self.data.timer else None,
             "platform": first.get("platform"),
             "since": first.get("since"),
             "games": [game["title"] for game in playing],

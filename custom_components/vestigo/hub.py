@@ -21,8 +21,8 @@ from homeassistant.util import dt as dt_util
 from .api import (
     VestigoAuthError,
     VestigoClient,
-    VestigoConnectionError,
     VestigoError,
+    VestigoTooOldError,
 )
 from .compat import vol
 from .const import DOMAIN, LOGGER, READ_ALONE, READ_WHEN_PUSHED, VERSION
@@ -53,6 +53,7 @@ class VestigoHub:
             )
         self.pushed: datetime | None = None
         self.linked: str | None = None
+        self._revision = 0
         self._misses = 0
         self._stopped = False
         self._next: CALLBACK_TYPE | None = None
@@ -122,6 +123,7 @@ class VestigoHub:
             payload = await request.json()
             if not (isinstance(payload, dict) and payload.get("test") is True):
                 self.data.receive(payload)
+                self._revision += 1
                 self.pushed = dt_util.utcnow()
                 self._misses = 0
         except ValueError, vol.Invalid:
@@ -158,14 +160,21 @@ class VestigoHub:
 
     async def async_refresh(self) -> None:
         """Read the server now."""
-        if not self.client:
+        if not self.client or self._stopped:
             return
+        self._revision += 1
+        revision = self._revision
         try:
             state = await self.client.state()
+            if self._stopped or revision != self._revision:
+                return
             self.data.receive(state)
         except VestigoAuthError:
-            self._key_ended()
-        except (VestigoConnectionError, vol.Invalid) as err:
+            if not self._stopped and revision == self._revision:
+                self._key_ended()
+        except (VestigoError, vol.Invalid) as err:
+            if self._stopped or revision != self._revision:
+                return
             self._misses += 1
             if self._misses == MISSES:
                 LOGGER.warning("Vestigo can't be read: %s", err)
@@ -187,10 +196,29 @@ class VestigoHub:
     ) -> Any:
         """Have the server do something, and show what came of it."""
         assert self.client
+        if path in {"timer/pause", "timer/resume", "timer/stop", "timer/discard"}:
+            # Capture the displayed timer before any await. Never substitute the
+            # replacement if the caller pinned an earlier timer or the server refuses.
+            timer = self.data.timer
+            if not timer or not timer["id"].strip():
+                raise VestigoError("No timer is shown. Check the timer in Vestigo.")
+            if body and body.get("id", timer["id"]) != timer["id"]:
+                raise VestigoError("That timer has changed. Check it in Vestigo.")
+            body = {**(body or {}), "id": timer["id"]}
         try:
             answer = await self.client.call(method, f"homeassistant/{path}", body)
         except VestigoAuthError:
             self._key_ended()
+            raise
+        except VestigoTooOldError as err:
+            if path == "timer/discard":
+                raise VestigoError(
+                    "Update the Vestigo server to discard a timer safely."
+                ) from err
+            raise
+        except VestigoError as err:
+            if err.code in {"timer_changed", "no_timer", "timer_unavailable"}:
+                await self.async_refresh()
             raise
         await self.async_refresh()
         return answer

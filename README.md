@@ -79,6 +79,16 @@ actions:
 
 Actions: `vestigo.start_timer`, `pause_timer`, `resume_timer`, `stop_timer`, `discard_timer`, `log_play`, `update_game`, `answer_play`, `sync`, `find_game`. They need a server, and all but `find_game` and `sync` need **Let Home Assistant make changes**.
 
+### Two people playing together
+
+Look at the `players` attribute on `sensor.vestigo_now_playing` to see everyone playing. Each person has their own start and end event, even on the same game. Use `trigger.account_id` for a particular account, `trigger.player` for its display name when available, and `trigger.session_key` to match the start to the end. One shared console meter contributes its energy once, when the last player leaves that game.
+
+Older servers can show more than one player. Update the server for account names and reliable identification when the games and start times are identical.
+
+### Protect a timer in a delayed action
+
+Pause, resume, stop and discard use the timer shown when the action runs. If your automation waits before acting, pass `{{ trigger.timer_id }}` as **Timer ID** from the original timer start event. Only use this on a timer event. If you start a different timer during the wait, the old action will be refused. Update the server before using discard. An older server cannot safely discard a selected timer.
+
 ### By voice
 
 In English: "How long did I play today?", "What am I playing?", "What game should I play?", "What game comes out next?", "Start the game timer for Hades", "Stop the game timer". Voice assistants that use a language model get the same as tools.
