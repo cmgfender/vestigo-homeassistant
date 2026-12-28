@@ -137,6 +137,31 @@ async def test_today_ends_at_midnight(hass: HomeAssistant, vestigo, freezer) -> 
     assert float(value(hass, "sensor.vestigo_played_in_all")) == 100
 
 
+@pytest.mark.parametrize("restart", [False, True])
+async def test_missing_after_silence(
+    hass: HomeAssistant, vestigo, freezer, restart
+) -> None:
+    """A late update must not add the time offline to a missing player."""
+    entry = vestigo.entry
+    player = {**GAME, "since": "2026-05-04T18:30:00.000Z"}
+    ann = {**player, "account_id": 1, "session_key": "ann"}
+    ben = {**player, "account_id": 2, "session_key": "ben"}
+    await vestigo({**STATE, "playing": [ann, ben]})
+    if restart:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    freezer.tick(timedelta(hours=8))
+    if restart:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    data = entry.runtime_data.data
+    events = []
+    data.listen_news(lambda _, k, e: events.append((k, e)))
+    data.receive({**STATE, "playing": [ben]})
+    data.receive({**STATE, "playing": [ben]})
+    assert [(k, e["account_id"], e["minutes"]) for k, e in events] == [("ended", 1, 30)]
+    assert len(data.playing) == 1
+
+
 async def test_restart_and_removal(
     hass: HomeAssistant, vestigo, freezer, hass_storage
 ) -> None:

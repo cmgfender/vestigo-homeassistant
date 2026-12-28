@@ -280,13 +280,19 @@ class VestigoData:
         for kept in ("id", "version"):  # (a push doesn't carry the version)
             if state[kept] is None and before is not None:
                 state[kept] = before[kept]
+        now = dt_util.utcnow()
+        # After a restart or a delayed callback the previous report can have
+        # expired before this one arrives. Keep its time for missing players.
+        last_seen = None
+        if before and self.received and now >= self._believed_until():
+            last_seen = self.received
         self.state = state
-        self.received = dt_util.utcnow()
+        self.received = now
         self.reachable = True
         self._watch_playing()
         # the entities first: an automation started by an event reads them
         self._changed()
-        self._tell()
+        self._tell(last_seen)
         self.save_soon()
 
     @callback
@@ -329,7 +335,7 @@ class VestigoData:
     def _playing_over(self, _now: datetime) -> None:
         self._over = None
         self._changed()
-        self._tell_sessions()
+        self._tell_sessions(self.received)
         self.save_soon()
 
     def _believed_until(self) -> datetime:
@@ -339,10 +345,10 @@ class VestigoData:
     # ---------- what is new ----------
 
     @callback
-    def _tell(self) -> None:
+    def _tell(self, last_seen: datetime | None) -> None:
         """Tell what is in the news and was not told before."""
         assert self.state
-        self._tell_sessions()
+        self._tell_sessions(last_seen)
         news = self.state["news"]
         plays = self.state["plays"]
         library = self.state["id"]
@@ -451,7 +457,7 @@ class VestigoData:
                 return
 
     @callback
-    def _tell_sessions(self) -> None:
+    def _tell_sessions(self, last_seen: datetime | None) -> None:
         """Tell which games were started and which were stopped."""
         assert self.state
         now = dt_util.utcnow()
@@ -490,13 +496,12 @@ class VestigoData:
                 continue
             del self._sessions[key]
             began = dt_util.parse_datetime(session["since"] or "") or now
-            # nothing more was heard: it ended some time after the last news
-            quiet = self.received is not None and now >= self._believed_until()
-            ended = max(self.received, began) if quiet and self.received else now
+            ended = last_seen or now
             played = session.pop("played", None)
             if played is None:
                 played = max(0, round((ended - began).total_seconds() / 60))
-            if self.meter and not self._share_meter(session):
+            # A plug's reading now includes unrelated use during the outage.
+            if self.meter and last_seen is None and not self._share_meter(session):
                 session |= self.meter.session_ended(_key(session), session)
                 self._changed()  # (its sensor has a new figure)
             self._fire(EVENT_SESSION, SESSION_ENDED, {**session, "minutes": played})
