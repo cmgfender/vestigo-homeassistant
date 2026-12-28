@@ -394,6 +394,18 @@ class VestigoData:
                 while (key := f"legacy:{identity!r}:{slot}") in active:
                     slot += 1
             active[key] = game
+        # Vestigo omits the timer row when a platform already shows its game.
+        # Keep its own clock and events without inventing another player or
+        # borrowing someone else's name, platform or meter.
+        if (
+            timer
+            and not timer["paused"]
+            and not timer["forgotten"]
+            and timer["game_id"] is not None
+            and f"timer:{timer['id']}" not in active
+            and any(g["game_id"] == timer["game_id"] for g in active.values())
+        ):
+            active[f"timer:{timer['id']}"] = PLAYING({**timer, "timer": True})
         return active
 
     def _share_meter(self, session: dict[str, Any]) -> bool:
@@ -451,7 +463,13 @@ class VestigoData:
                 self._adopt_session(key, game, playing)
             if key in self._sessions:
                 # A game may have matched the library since it first appeared.
-                self._sessions[key].update(
+                current = self._sessions[key]
+                if not current["platform_id"] and game["platform_id"]:
+                    current["platform_id"] = game["platform_id"]
+                    current["platform"] = game["platform"]
+                    if self.meter and "meter" not in current:
+                        self.meter.session_started(_key(game), current)
+                current.update(
                     game_id=game["game_id"],
                     title=game["title"],
                     cover=game["cover"],

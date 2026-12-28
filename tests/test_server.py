@@ -603,6 +603,36 @@ async def test_upgrade_from_one_start(hass: HomeAssistant, entry, same) -> None:
     assert events == ([] if same else ["ended", "started"])
 
 
+@pytest.mark.parametrize("timer_ends_first", [True, False])
+async def test_timer_under_platform_game(
+    hass: HomeAssistant, entry, timer_ends_first
+) -> None:
+    """The server hides the timer row when the platform already shows its game."""
+    events = []
+    entry.runtime_data.data.listen_news(lambda _, k, e: events.append((k, e)))
+    both = [player(1), player(2)]
+    await push(hass, entry, playing=both)
+    await push(hass, entry, playing=both, timer=TIMER)
+    sensor = hass.states.get("sensor.vestigo_now_playing")
+    assert len(sensor.attributes["players"]) == 2
+    assert sensor.attributes["timer_id"] == TIMER["id"]
+    assert events[-1][1]["timer_id"] == TIMER["id"]
+    assert events[-1][1]["account_id"] is None
+    paused = {**TIMER, "paused": True, "minutes": 17}
+    await push(hass, entry, playing=both, timer=paused)
+    await push(hass, entry, playing=both, timer=TIMER)
+    assert len(events) == 3
+    if timer_ends_first:
+        await push(hass, entry, playing=both)
+        assert events[-1][1]["timer_id"] == TIMER["id"]
+    else:
+        await push(hass, entry, playing=[{**GAME, "timer": True}], timer=TIMER)
+        assert len(events) == 5
+    await push(hass, entry)
+    assert len(events) == 6
+    assert [k for k, e in events if e["timer"]] == ["started", "ended"]
+
+
 async def test_timer_does_not_hold_a_player(hass: HomeAssistant, entry) -> None:
     """A paused timer belongs only to its own session."""
     events = []
@@ -818,7 +848,8 @@ async def test_triggers_and_conditions(
     assert ran[0].data["title"] == "Example Quest"
 
 
-async def test_queued_automation(hass: HomeAssistant, entry) -> None:
+@pytest.mark.parametrize("separate_row", [True, False])
+async def test_queued_automation(hass: HomeAssistant, entry, separate_row) -> None:
     """The same automation can match each start and end, even in one push."""
     ran = async_capture_events(hass, "runs")
     event = {
@@ -840,9 +871,10 @@ async def test_queued_automation(hass: HomeAssistant, entry) -> None:
     }
     assert await async_setup_component(hass, automation.DOMAIN, {"automation": [rule]})
     await hass.async_block_till_done()
-    timed = {**GAME, "timer": True}
-    await push(hass, entry, playing=[player(1), player(2), timed], timer=TIMER)
-    await push(hass, entry, playing=[player(2), timed], timer=TIMER)
+    rows = [{**GAME, "timer": True}] if separate_row else []
+    await push(hass, entry, playing=[player(1), player(2), *rows], timer=TIMER)
+    assert len(ran) == 3
+    await push(hass, entry, playing=[player(2), *rows], timer=TIMER)
     await push(hass, entry)
     assert {e.data["library"] for e in ran} == {entry.entry_id}
     assert [(e.data["kind"], e.data["key"]) for e in ran] == [
