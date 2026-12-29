@@ -128,7 +128,7 @@ class DailyHours:
             except ValueError:
                 pass
             else:
-                if 1970 <= prior.year and prior <= today:
+                if prior.year >= 1970 and prior <= today:
                     first = min(first, prior) if first else prior
         if first is None:
             return
