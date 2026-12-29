@@ -95,13 +95,14 @@ def _answer(data: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None]:
 
 type Request = Callable[[dict[str, Any]], tuple[str, str, dict[str, Any] | None]]
 ANYWAY = {vol.Optional("anyway", default=False): cv.boolean}
+TIMER = {vol.Optional("timer_id"): vol.All(str, vol.Length(min=1, max=255))}
 
 ACTIONS: dict[str, tuple[dict[Any, Any], Request]] = {
     "start_timer": ({**GAME, **ANYWAY}, _start),
-    "pause_timer": ({}, lambda data: ("POST", "timer/pause", {})),
-    "resume_timer": ({}, lambda data: ("POST", "timer/resume", {})),
-    "stop_timer": ({vol.Optional("minutes"): _MINUTES}, _stop),
-    "discard_timer": ({}, lambda data: ("DELETE", "timer", None)),
+    "pause_timer": (TIMER, lambda data: ("POST", "timer/pause", {})),
+    "resume_timer": (TIMER, lambda data: ("POST", "timer/resume", {})),
+    "stop_timer": ({**TIMER, vol.Optional("minutes"): _MINUTES}, _stop),
+    "discard_timer": (TIMER, lambda data: ("POST", "timer/discard", {})),
     "log_play": (
         {
             **GAME,
@@ -141,6 +142,8 @@ def _handler(
     async def handle(call: ServiceCall) -> ServiceResponse:
         hub = async_get_hub(call.hass, call.data.get("config_entry_id"))
         method, path, body = request(dict(call.data))
+        if "timer_id" in call.data:
+            body = {**(body or {}), "id": call.data["timer_id"]}
         with shown():
             answer = await hub.async_call(method, path, body)
         return answer if call.return_response else None

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
@@ -34,6 +34,38 @@ def async_name_hours(hass: HomeAssistant, entry: ConfigEntry) -> None:
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, CONF_STATISTIC: name}
     )
+
+
+def _daily_minutes(days: object, today: date) -> dict[str, int] | None:
+    """Accept a complete reading or leave the previous graph untouched."""
+    if not isinstance(days, list):
+        return None
+    minutes: dict[str, int] = {}
+    seen: set[str] = set()
+    for row in days:
+        if not isinstance(row, dict):
+            return None
+        key, value = row.get("day"), row.get("minutes")
+        if not isinstance(key, str) or key in seen:
+            return None
+        try:
+            when = date.fromisoformat(key)
+        except ValueError:
+            return None
+        if (
+            when.year < 1970
+            or when.isoformat() != key
+            or not isinstance(value, int)
+            or isinstance(value, bool)
+            or not 0 <= value <= 2**53 - 1
+        ):
+            return None
+        seen.add(key)
+        # The server can already be on tomorrow's date. Do not cache
+        # tomorrow's minutes until that day exists here too.
+        if when <= today:
+            minutes[key] = value
+    return minutes if minutes or not days else None
 
 
 class DailyHours:
@@ -78,17 +110,33 @@ class DailyHours:
         except VestigoError as err:
             LOGGER.debug("The days could not be read: %s", err)
             return
-        minutes = {d["day"]: int(d["minutes"]) for d in days}
-        sent = sorted(minutes.items())
-        if not sent or sent == self._sent:
+        today = dt_util.now().date()
+        minutes = _daily_minutes(days, today)
+        if minutes is None:
+            LOGGER.debug("Ignored incomplete daily hours from Vestigo")
             return
-        self._sent = sent
-        first, today = dt_util.parse_date(sent[0][0]), dt_util.now().date()
+        sent = sorted(minutes.items())
+        if sent == self._sent:
+            return
+        # A correction can move the first game later or remove the last
+        # tracked play. Send zeroes over the old dates even after a reload.
+        previous = self.hub.data.hours_from
+        first = date.fromisoformat(sent[0][0]) if sent else None
+        if isinstance(previous, str):
+            try:
+                prior = date.fromisoformat(previous)
+            except ValueError:
+                pass
+            else:
+                if prior.year >= 1970 and prior <= today:
+                    first = min(first, prior) if first else prior
+        if first is None:
+            return
         rows: list[StatisticData] = []
         total = 0.0
         day = first
         # (days without play are sent too: one that lost its play would keep it otherwise)
-        while day and day <= today:
+        while day <= today:
             hours = minutes.get(day.isoformat(), 0) / 60
             total += hours
             rows.append(
@@ -110,6 +158,11 @@ class DailyHours:
             ),
             rows,
         )
+        # A failed submission must remain eligible for the next attempt.
+        self._sent = sent
+        if previous != first.isoformat():
+            self.hub.data.hours_from = first.isoformat()
+            self.hub.data.save_soon()
 
 
 @callback

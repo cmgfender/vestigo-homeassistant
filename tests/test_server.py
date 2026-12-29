@@ -6,7 +6,7 @@ from copy import deepcopy
 from datetime import timedelta
 from ipaddress import ip_address
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -442,7 +442,10 @@ async def test_what_happened(
     trophy = hass.states.get("event.vestigo_trophy")
     assert trophy.attributes["event_type"] == "unlocked"
     assert trophy.attributes["name"] == "First Steps"
-    freezer.tick(timedelta(minutes=30))
+    # A live game receives a heartbeat before the 25-minute timeout.
+    freezer.tick(timedelta(minutes=15))
+    await push(hass, entry, playing=[GAME], news=[TROPHY])
+    freezer.tick(timedelta(minutes=15))
     await push(hass, entry, news=[TROPHY])
     assert happened[-1][:2] == ("session", "ended")
     assert happened[-1][2]["minutes"] == 60
@@ -471,7 +474,9 @@ async def test_restart_tells_nothing_twice(
         and e.data["new_state"].state not in ("unavailable", "unknown")
     ]
     assert not told
-    assert list(entry.runtime_data.data._sessions) == ["7"]
+    sessions = list(entry.runtime_data.data._sessions.values())
+    assert len(sessions) == 1
+    assert sessions[0]["game_id"] == 7
 
 
 async def test_a_break_is_no_end(
@@ -501,6 +506,267 @@ async def test_a_break_is_no_end(
 
 
 # ---------- acting ----------
+
+
+TIMER = {"id": "timer-a", "game_id": 7, "title": GAME["title"], "since": GAME["since"]}
+
+
+def player(account: int) -> dict[str, Any]:
+    """Two identical titles with the same platform and start time."""
+    return {**GAME, "account_id": account, "session_key": f"play-{account}"}
+
+
+@pytest.mark.parametrize("first", [1, 2])
+async def test_two_players_same_game(
+    hass: HomeAssistant, entry, freezer, first
+) -> None:
+    """Reordering and repeated updates leave two independent sessions."""
+    events = []
+    data = entry.runtime_data.data
+    data.listen_news(lambda _, kind, about: events.append((kind, about)))
+    other = 3 - first
+    await push(hass, entry, playing=[player(1), player(2)])
+    await push(hass, entry, playing=[player(2), player(1)])
+    sensor = hass.states.get("sensor.vestigo_now_playing")
+    players = sensor.attributes["players"]
+    assert [p["account_id"] for p in players] == [2, 1]
+    assert players[1]["player"] == "Mine"
+    assert players[0]["player"] is None
+    freezer.tick(timedelta(minutes=5))
+    await push(hass, entry, playing=[player(other)])
+    assert value(hass, "binary_sensor.vestigo_playing") == "on"
+    freezer.tick(timedelta(minutes=10))
+    await push(hass, entry)
+    assert [(kind, e["account_id"]) for kind, e in events] == [
+        ("started", 1),
+        ("started", 2),
+        ("ended", first),
+        ("ended", other),
+    ]
+    assert [e["minutes"] for _, e in events[-2:]] == [35, 45]
+    assert events[-1][1]["session_key"] == f"play-{other}"
+
+
+async def test_session_survives_match_and_restart(hass: HomeAssistant, entry) -> None:
+    """First import and a reload preserve both starts."""
+    first = {**player(1), "title": "Quest", "game_id": None}
+    await push(hass, entry, playing=[first, player(2)])
+    events = []
+    entry.runtime_data.data.listen_news(lambda *e: events.append(e))
+    await push(hass, entry, playing=[player(1), player(2)])
+    assert not events
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    data = entry.runtime_data.data
+    assert len(data._sessions) == 2
+    data.listen_news(lambda *e: events.append(e))
+    await push(hass, entry, playing=[player(2)])
+    assert [(k, e["account_id"], e["game_id"]) for _, k, e in events] == [
+        ("ended", 1, 7)
+    ]
+
+
+async def test_old_server_keeps_both_rows(hass: HomeAssistant, entry) -> None:
+    """An older server has no player IDs. Repeated rows still have a count."""
+    events = []
+    entry.runtime_data.data.listen_news(lambda _, k, e: events.append(k))
+    for rows in [[GAME, GAME], [GAME, GAME], [GAME], []]:
+        await push(hass, entry, playing=rows)
+    assert events == ["started", "started", "ended", "ended"]
+
+
+async def test_upgrade_during_shared_game(hass: HomeAssistant, entry) -> None:
+    """A server starting to send player IDs must not replay a single start."""
+    events = []
+    entry.runtime_data.data.listen_news(lambda _, k, e: events.append((k, e)))
+    await push(hass, entry, playing=[GAME, GAME])
+    await push(hass, entry, playing=[player(2), player(1)])
+    await push(hass, entry, playing=[player(1), player(2)])
+    assert [k for k, _ in events] == ["started", "started"]
+    await push(hass, entry, playing=[player(2)])
+    assert events[-1][0] == "ended"
+    assert events[-1][1]["account_id"] == 1
+    await push(hass, entry)
+    assert events[-1][1]["account_id"] == 2
+    assert len(events) == 4
+
+
+@pytest.mark.parametrize("same", [True, False])
+async def test_upgrade_from_one_start(hass: HomeAssistant, entry, same) -> None:
+    """A game ID from 1.0 alone is not enough to identify the same play."""
+    data = entry.runtime_data.data
+    await push(hass, entry, playing=[GAME])
+    data._sessions = {"7": next(iter(data._sessions.values()))}
+    events = []
+    data.listen_news(lambda _, k, e: events.append(k))
+    current = player(1)
+    if not same:
+        current["since"] = NOW
+    await push(hass, entry, playing=[current])
+    assert events == ([] if same else ["ended", "started"])
+
+
+@pytest.mark.parametrize("timer_ends_first", [True, False])
+async def test_timer_under_platform_game(
+    hass: HomeAssistant, entry, timer_ends_first
+) -> None:
+    """The server hides the timer row when the platform already shows its game."""
+    events = []
+    entry.runtime_data.data.listen_news(lambda _, k, e: events.append((k, e)))
+    both = [player(1), player(2)]
+    await push(hass, entry, playing=both)
+    await push(hass, entry, playing=both, timer=TIMER)
+    sensor = hass.states.get("sensor.vestigo_now_playing")
+    assert len(sensor.attributes["players"]) == 2
+    assert sensor.attributes["timer_id"] == TIMER["id"]
+    assert events[-1][1]["timer_id"] == TIMER["id"]
+    assert events[-1][1]["account_id"] is None
+    paused = {**TIMER, "paused": True, "minutes": 17}
+    await push(hass, entry, playing=both, timer=paused)
+    await push(hass, entry, playing=both, timer=TIMER)
+    assert len(events) == 3
+    if timer_ends_first:
+        await push(hass, entry, playing=both)
+        assert events[-1][1]["timer_id"] == TIMER["id"]
+    else:
+        await push(hass, entry, playing=[{**GAME, "timer": True}], timer=TIMER)
+        assert len(events) == 5
+    await push(hass, entry)
+    assert len(events) == 6
+    assert [k for k, e in events if e["timer"]] == ["started", "ended"]
+
+
+async def test_timer_does_not_hold_a_player(hass: HomeAssistant, entry) -> None:
+    """A paused timer belongs only to its own session."""
+    events = []
+    entry.runtime_data.data.listen_news(lambda *e: events.append(e))
+    timed = {**GAME, "timer": True}
+    await push(hass, entry, playing=[timed, player(1)], timer=TIMER)
+    players = hass.states.get("sensor.vestigo_now_playing").attributes["players"]
+    assert [p["timer_id"] for p in players] == [TIMER["id"], None]
+    assert [p["game_id"] for p in players] == [7, 7]
+    await push(hass, entry, timer={**TIMER, "paused": True, "minutes": 19})
+    assert events[-1][1] == "ended"
+    assert events[-1][2]["account_id"] == 1
+    await push(hass, entry, playing=[timed], timer={**TIMER, "id": "timer-b"})
+    assert [(kind, e["timer_id"]) for _, kind, e in events if e["timer"]] == [
+        ("started", "timer-a"),
+        ("ended", "timer-a"),
+        ("started", "timer-b"),
+    ]
+    assert events[-2][2]["minutes"] == 19
+
+
+async def test_both_players_expire(hass: HomeAssistant, entry, freezer) -> None:
+    """An interrupted connection ends each session exactly once."""
+    events = []
+    entry.runtime_data.data.listen_news(lambda _, k, e: events.append((k, e)))
+    await push(hass, entry, playing=[player(1), player(2)])
+    freezer.tick(timedelta(minutes=26))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await push(hass, entry)
+    assert [e["account_id"] for k, e in events if k == "ended"] == [1, 2]
+
+
+@pytest.mark.parametrize("action", ["pause", "resume", "stop", "discard"])
+async def test_timer_identity(
+    hass: HomeAssistant, server: Server, entry, action
+) -> None:
+    """A delayed action cannot affect a replacement, even on the same game."""
+    call = hass.services.async_call
+    path = f"timer/{action}"
+    extra = {"minutes": 37} if action == "stop" else {}
+    with pytest.raises(ServiceValidationError, match="No timer"):
+        await call("vestigo", f"{action}_timer", extra, blocking=True)
+    assert server.did(path) == []
+    await push(hass, entry, timer=TIMER)
+    await call("vestigo", f"{action}_timer", extra, blocking=True)
+    assert server.did(path) == [{"id": "timer-a", **extra}]
+    await push(hass, entry, timer={**TIMER, "id": "timer-b"})
+    with pytest.raises(ServiceValidationError, match="changed"):
+        await call(
+            "vestigo",
+            f"{action}_timer",
+            {**extra, "timer_id": "timer-a"},
+            blocking=True,
+        )
+    assert len(server.did(path)) == 1
+    await call(
+        "vestigo",
+        f"{action}_timer",
+        {**extra, "timer_id": "timer-b"},
+        blocking=True,
+    )
+    assert server.did(path)[-1] == {"id": "timer-b", **extra}
+    assert server.did("timer") == []
+
+
+async def test_discard_on_older_server(
+    hass: HomeAssistant, server: Server, entry
+) -> None:
+    """A server without guarded discard must never get the old delete request."""
+    await push(hass, entry, timer=TIMER)
+    server.fail["homeassistant/timer/discard"] = VestigoTooOldError("Not found")
+    with pytest.raises(ServiceValidationError, match="Update the Vestigo server"):
+        await hass.services.async_call("vestigo", "discard_timer", {}, blocking=True)
+    assert server.did("timer/discard") == [{"id": TIMER["id"]}]
+    assert server.did("timer") == []
+
+
+async def test_conflict_refreshes_once(
+    hass: HomeAssistant, server: Server, entry
+) -> None:
+    """Read the replacement after a refusal without retrying the command."""
+    await push(hass, entry, timer=TIMER)
+    server.now["timer"] = {**TIMER, "id": "timer-b"}
+    server.fail["homeassistant/timer/stop"] = VestigoError("Changed", "timer_changed")
+    with pytest.raises(ServiceValidationError, match="Changed"):
+        await hass.services.async_call("vestigo", "stop_timer", {}, blocking=True)
+    assert entry.runtime_data.data.timer["id"] == "timer-b"
+    assert server.did("timer/stop") == [{"id": "timer-a"}]
+
+
+async def test_player_buttons(hass: HomeAssistant, server: Server, entry) -> None:
+    """The media player acts on the shown timer and never an unrelated one."""
+    target = {"entity_id": "media_player.vestigo_player"}
+    for button, action in [("pause", "pause"), ("play", "resume"), ("stop", "stop")]:
+        paused = button == "play"
+        await push(
+            hass,
+            entry,
+            timer={**TIMER, "paused": paused},
+            playing=[] if paused else [{**GAME, "timer": True}],
+        )
+        await hass.services.async_call(
+            "media_player", f"media_{button}", target, blocking=True
+        )
+        assert server.did(f"timer/{action}") == [{"id": "timer-a"}]
+    await push(hass, entry, playing=[GAME], timer={**TIMER, "paused": True})
+    player = hass.states.get("media_player.vestigo_player")
+    assert player.state == "playing"
+    assert player.attributes["media_position"] == 1800
+
+
+async def test_slow_poll_cannot_replace_a_push(
+    hass: HomeAssistant, server: Server, entry
+) -> None:
+    """A response requested before the webhook must not undo it."""
+    hub = entry.runtime_data
+
+    async def late():
+        await hub._received(hass, hub.webhook_id, request)
+        return {**STATE, "timer": TIMER, "playing": [GAME]}
+
+    request = AsyncMock()
+    request.content_length = 100
+    request.json.return_value = {**STATE, "timer": {**TIMER, "id": "timer-b"}}
+    with patch.object(hub.client, "state", late):
+        await hub.async_refresh()
+    assert hub.data.timer["id"] == "timer-b"
+    assert hub.data.playing == []
+    await hass.services.async_call("vestigo", "pause_timer", {}, blocking=True)
+    assert server.did("timer/pause") == [{"id": "timer-b"}]
 
 
 async def test_actions(hass: HomeAssistant, server: Server, entry) -> None:
@@ -585,12 +851,89 @@ async def test_triggers_and_conditions(
     assert ran[0].data["title"] == "Example Quest"
 
 
+@pytest.mark.parametrize("separate_row", [True, False])
+async def test_queued_automation(hass: HomeAssistant, entry, separate_row) -> None:
+    """The same automation can match each start and end, even in one push."""
+    ran = async_capture_events(hass, "runs")
+    event = {
+        "event": "runs",
+        "event_data": {
+            "kind": "{{ trigger.kind }}",
+            "key": "{{ trigger.session_key or trigger.timer_id }}",
+            "library": "{{ trigger.config_entry_id }}",
+        },
+    }
+    rule = {
+        "alias": "Every play",
+        "mode": "queued",
+        "triggers": [
+            {"trigger": "vestigo.game_started"},
+            {"trigger": "vestigo.session_ended"},
+        ],
+        "actions": [event],
+    }
+    assert await async_setup_component(hass, automation.DOMAIN, {"automation": [rule]})
+    await hass.async_block_till_done()
+    rows = [{**GAME, "timer": True}] if separate_row else []
+    await push(hass, entry, playing=[player(1), player(2), *rows], timer=TIMER)
+    assert len(ran) == 3
+    await push(hass, entry, playing=[player(2), *rows], timer=TIMER)
+    await push(hass, entry)
+    assert {e.data["library"] for e in ran} == {entry.entry_id}
+    assert [(e.data["kind"], e.data["key"]) for e in ran] == [
+        ("started", "play-1"),
+        ("started", "play-2"),
+        ("started", "timer-a"),
+        ("ended", "play-1"),
+        ("ended", "play-2"),
+        ("ended", "timer-a"),
+    ]
+
+
+async def test_same_ids_in_two_libraries(
+    hass: HomeAssistant, server: Server, entry
+) -> None:
+    """Two local account IDs, game IDs and timer IDs can all coincide."""
+    other = MockConfigEntry(
+        domain="vestigo",
+        title="Second",
+        unique_id="second",
+        data={**entry.data, "webhook_id": "other", "url": "http://example.org"},
+    )
+    other.add_to_hass(hass)
+    server.now["id"] = "second"
+    assert await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    events = []
+    timed = {**GAME, "timer": True}
+    for home in (entry, other):
+        home.runtime_data.data.listen_news(lambda _, k, e: events.append(e))
+        await push(
+            hass, home, id=home.unique_id, playing=[player(1), timed], timer=TIMER
+        )
+    assert [e["config_entry_id"] for e in events] == [
+        entry.entry_id,
+        entry.entry_id,
+        other.entry_id,
+        other.entry_id,
+    ]
+    call = hass.services.async_call
+    with pytest.raises(ServiceValidationError):
+        await call("vestigo", "pause_timer", {"timer_id": TIMER["id"]}, blocking=True)
+    assert server.did("timer/pause") == []
+    target = {key: events[-1][key] for key in ("config_entry_id", "timer_id")}
+    with patch.object(entry.runtime_data, "async_call") as wrong:
+        await call("vestigo", "pause_timer", target, blocking=True)
+        wrong.assert_not_called()
+    assert server.did("timer/pause") == [{"id": TIMER["id"]}]
+
+
 async def test_voice(hass: HomeAssistant, server: Server) -> None:
     """Assist answers, in words that can be spoken."""
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "conversation", {})
     assert await async_setup_component(hass, "intent", {})
-    await connect(hass)
+    entry = await connect(hass)
 
     async def ask(text: str) -> str:
         answer = await hass.services.async_call(
@@ -610,9 +953,16 @@ async def test_voice(hass: HomeAssistant, server: Server) -> None:
         "The timer is on for Example Quest."
     )
     assert server.did("timer/start") == [{"game": "Example Quest"}]
+    await push(hass, entry, playing=[player(1), player(2)])
+    assert await ask("What am I playing?") == "2 people are playing Example Quest."
+    timed = {**GAME, "timer": True}
+    await push(hass, entry, playing=[timed, player(1)], timer=TIMER)
+    assert await ask("What am I playing?") == "Example Quest is being played."
+    await push(hass, entry, timer=TIMER)
     assert await ask("stop the game timer") == (
         "Saved 1 hour and 15 minutes of Example Quest."
     )
+    assert server.did("timer/stop") == [{"id": TIMER["id"]}]
     answer = await intent.async_handle(
         hass, "test", "VestigoPlayed", {"period": {"value": "week"}}
     )
@@ -664,6 +1014,58 @@ def console(**data: Any) -> dict[str, Any]:
             )
         ]
     }
+
+
+@pytest.mark.parametrize("first", [1, 2])
+async def test_shared_meter(
+    hass: HomeAssistant, server: Server, freezer, first
+) -> None:
+    """The same plug supplies just one total for two players on one game."""
+    freezer.move_to(NOW)
+    kwh = {"unit_of_measurement": "kWh"}
+    hass.states.async_set("sensor.plug", "120")
+    hass.states.async_set("sensor.meter", "10", kwh)
+    options = {
+        "entity_id": "sensor.plug",
+        "console": "pc",
+        "energy_entity": "sensor.meter",
+    }
+    entry = await connect(hass, **console(**options, watts=30))
+    await push(hass, entry, playing=[player(1)])
+    hass.states.async_set("sensor.meter", "10.2", kwh)
+    await push(hass, entry, playing=[player(1), player(2)])
+    hass.states.async_set("sensor.meter", "10.5", kwh)
+    await push(hass, entry, playing=[player(3 - first)])
+    hass.states.async_set("sensor.meter", "10.8", kwh)
+    await push(hass, entry)
+    energy = entry.runtime_data.data.energy
+    assert energy["total"] == pytest.approx(0.8)
+    assert energy["games"]["7"]["kwh"] == pytest.approx(0.8)
+    assert len(energy["games"]) == 1
+
+
+async def test_expired_meter(hass: HomeAssistant, server: Server, freezer) -> None:
+    """A plug used while offline cannot tell how much either player used."""
+    freezer.move_to(NOW)
+    kwh = {"unit_of_measurement": "kWh"}
+    hass.states.async_set("sensor.plug", "120")
+    hass.states.async_set("sensor.meter", "10", kwh)
+    options = {
+        "entity_id": "sensor.plug",
+        "console": "pc",
+        "energy_entity": "sensor.meter",
+    }
+    entry = await connect(hass, **console(**options, watts=30))
+    await push(hass, entry, playing=[player(1), player(2)])
+    data = entry.runtime_data.data
+    events = []
+    data.listen_news(lambda _, k, e: events.append((k, e)))
+    freezer.tick(timedelta(hours=8))
+    hass.states.async_set("sensor.meter", "100", kwh)
+    data.receive(STATE)
+    assert [(k, e["minutes"]) for k, e in events] == [("ended", 30), ("ended", 30)]
+    assert all("energy_kwh" not in e for _, e in events)
+    assert data.energy["total"] == 0
 
 
 async def test_console_and_energy(hass: HomeAssistant, server: Server, freezer) -> None:
@@ -808,3 +1210,68 @@ async def test_history(recorder_mock, hass: HomeAssistant, server: Server) -> No
         statistics_during_period, hass, since, None, {name}, "day", None, {"change"}
     )
     assert rows[name][0]["change"] == 1
+
+
+async def test_history_corrections(recorder_mock, entry) -> None:
+    """Moving the first play or removing every play also corrects old days."""
+    from custom_components.vestigo.statistics import DailyHours
+
+    hub = entry.runtime_data
+    with (
+        patch.object(hub.client, "days", new_callable=AsyncMock) as days,
+        patch(
+            "homeassistant.components.recorder.statistics.async_add_external_statistics"
+        ) as submit,
+    ):
+        days.return_value = [{"day": "2026-05-01", "minutes": 90}]
+        await DailyHours(hub).send()
+        assert hub.data._saved()["hours_from"] == "2026-05-01"
+
+        hours = DailyHours(hub)
+        days.return_value = [{"day": "2026-05-03", "minutes": 90}]
+        await hours.send()
+        rows = submit.call_args.args[2]
+        assert [row["state"] for row in rows[:3]] == [0, 0, 1.5]
+        assert rows[-1]["sum"] == 1.5
+
+        days.return_value = []
+        await hours.send()
+        rows = submit.call_args.args[2]
+        assert len(rows) >= 3
+        assert all(row["state"] == row["sum"] == 0 for row in rows)
+        await hours.send()
+        assert submit.call_count == 3
+
+
+async def test_history_incomplete_or_failed(recorder_mock, entry) -> None:
+    """Leave good history intact on bad input and retry a failed submission."""
+    from custom_components.vestigo.statistics import DailyHours
+
+    hub = entry.runtime_data
+    hours = DailyHours(hub)
+    with (
+        patch.object(hub.client, "days", new_callable=AsyncMock) as days,
+        patch(
+            "homeassistant.components.recorder.statistics.async_add_external_statistics"
+        ) as submit,
+    ):
+        valid = {"day": "2026-05-01", "minutes": 60}
+        for bad in (
+            valid,
+            {"day": "2026-05-32", "minutes": 1},
+            {"day": "2026-05-02", "minutes": -1},
+            {"day": "2026-05-02", "minutes": True},
+            {"day": "2026-05-02"},
+        ):
+            days.return_value = [valid, bad]
+            await hours.send()
+        submit.assert_not_called()
+
+        days.return_value = [valid]
+        submit.side_effect = RuntimeError("Recorder unavailable")
+        with pytest.raises(RuntimeError, match="Recorder unavailable"):
+            await hours.send()
+        submit.side_effect = None
+        await hours.send()
+        assert submit.call_count == 2
+        assert submit.call_args.args[2][-1]["sum"] == 1

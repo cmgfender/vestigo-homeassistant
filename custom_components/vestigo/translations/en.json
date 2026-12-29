@@ -388,6 +388,10 @@
       "name": "Pause the play timer",
       "description": "Pauses the timer.",
       "fields": {
+        "timer_id": {
+          "name": "Timer ID",
+          "description": "For delayed actions, use the original timer ID from the session event. Leave blank to use the timer currently shown."
+        },
         "config_entry_id": {
           "name": "Vestigo",
           "description": "Which one, when you have more than one."
@@ -398,6 +402,10 @@
       "name": "Resume the play timer",
       "description": "Carries on after a pause.",
       "fields": {
+        "timer_id": {
+          "name": "Timer ID",
+          "description": "For delayed actions, use the original timer ID from the session event. Leave blank to use the timer currently shown."
+        },
         "config_entry_id": {
           "name": "Vestigo",
           "description": "Which one, when you have more than one."
@@ -408,6 +416,10 @@
       "name": "Stop the play timer",
       "description": "Stops the timer and saves the time as a session.",
       "fields": {
+        "timer_id": {
+          "name": "Timer ID",
+          "description": "For delayed actions, use the original timer ID from the session event. Leave blank to use the timer currently shown."
+        },
         "minutes": {
           "name": "Minutes",
           "description": "How long you really played, when the timer ran on."
@@ -422,6 +434,10 @@
       "name": "Discard the play timer",
       "description": "Stops the timer without saving anything.",
       "fields": {
+        "timer_id": {
+          "name": "Timer ID",
+          "description": "For delayed actions, use the original timer ID from the session event. Leave blank to use the timer currently shown."
+        },
         "config_entry_id": {
           "name": "Vestigo",
           "description": "Which one, when you have more than one."

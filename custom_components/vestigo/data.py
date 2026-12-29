@@ -81,6 +81,8 @@ PLAYING = _part(
         _optional("cover"): _cover,
         _optional("game_id"): _ID,
         _optional("timer", False): bool,
+        _optional("account_id"): _ID,
+        _optional("session_key"): _MAYBE_TEXT,
         _optional("forecast"): FORECAST,
     }
 )
@@ -119,7 +121,7 @@ PAYLOAD = _part(
         _optional("changes", False): bool,
         _optional("timer"): _maybe(
             {
-                vol.Required("id"): _text,
+                vol.Required("id"): vol.All(str, vol.Length(min=1, max=255)),
                 **GAME,
                 _optional("cover"): _cover,
                 _optional("paused", False): bool,
@@ -206,6 +208,7 @@ class VestigoData:
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Start with nothing received."""
         self.hass = hass
+        self._entry_id = entry_id
         self.state: dict[str, Any] | None = None
         self.received: datetime | None = None
         self.reachable = True
@@ -217,7 +220,8 @@ class VestigoData:
         # what was told, so nothing is told twice: None before the first state
         self._told: list[str] | None = None
         self._library: str | None = None
-        # the sessions under way, by game
+        self.hours_from: str | None = None
+        # Active sessions are separate from the per-game energy totals.
         self._sessions: dict[str, dict[str, Any]] = {}
         # kilowatt-hours: in all, and by game (see consoles.py)
         self.energy: dict[str, Any] = {"total": 0.0, "games": {}}
@@ -234,7 +238,16 @@ class VestigoData:
                 self.state = None
             self._told = saved.get("told")
             self._library = saved.get("library")
+            self.hours_from = saved.get("hours_from")
             self._sessions = saved.get("sessions") or {}
+            # Version 1.0 stored a single session under its game ID. Keep
+            # its meter reading and the original timer across an upgrade.
+            if self.state and (timer := self.state["timer"]):
+                old = _key(timer)
+                if self._sessions.get(old, {}).get("timer"):
+                    session = self._sessions.pop(old)
+                    session["timer_id"] = timer["id"]
+                    self._sessions[f"timer:{timer['id']}"] = session
             self.energy = saved.get("energy") or self.energy
         self._watch_playing()
         # Today's hours start again at midnight, with or without news.
@@ -269,13 +282,19 @@ class VestigoData:
         for kept in ("id", "version"):  # (a push doesn't carry the version)
             if state[kept] is None and before is not None:
                 state[kept] = before[kept]
+        now = dt_util.utcnow()
+        # After a restart or a delayed callback the previous report can have
+        # expired before this one arrives. Keep its time for missing players.
+        last_seen = None
+        if before and self.received and now >= self._believed_until():
+            last_seen = self.received
         self.state = state
-        self.received = dt_util.utcnow()
+        self.received = now
         self.reachable = True
         self._watch_playing()
         # the entities first: an automation started by an event reads them
         self._changed()
-        self._tell()
+        self._tell(last_seen)
         self.save_soon()
 
     @callback
@@ -299,6 +318,7 @@ class VestigoData:
             "received": self.received.isoformat(),
             "told": self._told,
             "library": self._library,
+            "hours_from": self.hours_from,
             "sessions": self._sessions,
             "energy": self.energy,
         }
@@ -318,7 +338,7 @@ class VestigoData:
     def _playing_over(self, _now: datetime) -> None:
         self._over = None
         self._changed()
-        self._tell_sessions()
+        self._tell_sessions(self.received)
         self.save_soon()
 
     def _believed_until(self) -> datetime:
@@ -328,10 +348,10 @@ class VestigoData:
     # ---------- what is new ----------
 
     @callback
-    def _tell(self) -> None:
+    def _tell(self, last_seen: datetime | None) -> None:
         """Tell what is in the news and was not told before."""
         assert self.state
-        self._tell_sessions()
+        self._tell_sessions(last_seen)
         news = self.state["news"]
         plays = self.state["plays"]
         library = self.state["id"]
@@ -361,18 +381,115 @@ class VestigoData:
         old = [i for i in told if i not in current]
         self._told = old[-TOLD_MOST:] + [i for i in told if i in current]
 
+    def _active(self) -> dict[str, dict[str, Any]]:
+        """Match reports by session even if two players start the same game at once."""
+        active: dict[str, dict[str, Any]] = {}
+        timer = self.timer
+        for game in self.playing:
+            if game["timer"] and timer:
+                key = f"timer:{timer['id']}"
+            elif game["session_key"]:
+                key = f"live:{game['account_id']}:{game['session_key']}"
+            else:
+                # Older servers have no account or session key. Preserve
+                # simultaneous rows without relying on the order of the list.
+                identity = (
+                    _key(game),
+                    game["platform_id"] or game["platform"],
+                    game["since"],
+                    game["account_id"],
+                )
+                slot = 0
+                while (key := f"legacy:{identity!r}:{slot}") in active:
+                    slot += 1
+            active[key] = game
+        # Vestigo omits the timer row when a platform already shows its game.
+        # Keep its own clock and events without inventing another player or
+        # borrowing someone else's name, platform or meter.
+        if (
+            timer
+            and not timer["paused"]
+            and not timer["forgotten"]
+            and timer["game_id"] is not None
+            and f"timer:{timer['id']}" not in active
+            and any(g["game_id"] == timer["game_id"] for g in active.values())
+        ):
+            active[f"timer:{timer['id']}"] = PLAYING({**timer, "timer": True})
+        return active
+
+    def _share_meter(self, session: dict[str, Any]) -> bool:
+        """One game on one plug has one energy total, even with two players."""
+        meter = session.get("meter")
+        if not meter or meter["at"] is None:
+            return False
+        for other in self._sessions.values():
+            shared = other.get("meter")
+            if (
+                shared
+                and shared["console"] == meter["console"]
+                and _key(other) == _key(session)
+            ):
+                if shared["at"] is None or meter["at"] < shared["at"]:
+                    shared["at"] = meter["at"]
+                other["shared_energy"] = session["shared_energy"] = True
+                return True
+        return False
+
+    def _adopt_session(
+        self, key: str, game: dict[str, Any], playing: dict[str, dict[str, Any]]
+    ) -> None:
+        """Carry one anonymous start across a server or integration update."""
+        if game["timer"]:
+            return
+        for old, previous in list(self._sessions.items()):
+            # Version 1.0 saved one start per game. A newer integration on
+            # an older server can already have several anonymous starts.
+            if old in playing or previous["timer"] or previous.get("session_key"):
+                continue
+            legacy = old.startswith("legacy:") and game["session_key"]
+            if old != _key(game) and not legacy:
+                continue
+            if (
+                _key(previous) == _key(game)
+                and previous["game_id"] == game["game_id"]
+                and previous["platform_id"] == game["platform_id"]
+                and previous.get("account_id") in (None, game["account_id"])
+                and (not game["since"] or previous["since"] == game["since"])
+            ):
+                self._sessions[key] = self._sessions.pop(old)
+                return
+
     @callback
-    def _tell_sessions(self) -> None:
+    def _tell_sessions(self, last_seen: datetime | None) -> None:
         """Tell which games were started and which were stopped."""
         assert self.state
         now = dt_util.utcnow()
-        playing = {_key(game): game for game in self.playing}
-        timer = self.state["timer"]
-        paused = timer if timer and timer["paused"] else None
+        playing = self._active()
+        timer = self.timer
+        names = {a["id"]: a["name"] for a in self.state["accounts"]}
+        for key, game in playing.items():
+            if key not in self._sessions:
+                self._adopt_session(key, game, playing)
+            if key in self._sessions:
+                # A game may have matched the library since it first appeared.
+                current = self._sessions[key]
+                if not current["platform_id"] and game["platform_id"]:
+                    current["platform_id"] = game["platform_id"]
+                    current["platform"] = game["platform"]
+                    if self.meter and "meter" not in current:
+                        self.meter.session_started(_key(game), current)
+                current.update(
+                    game_id=game["game_id"],
+                    title=game["title"],
+                    cover=game["cover"],
+                    account_id=game["account_id"],
+                    player=names.get(game["account_id"]),
+                    session_key=game["session_key"],
+                )
         for key, session in list(self._sessions.items()):
-            if timer and _key(timer) == key:
+            if timer and key == f"timer:{timer['id']}":
                 # a timer that is paused is a break, not the end, and breaks don't count
-                if paused:
+                if timer["paused"]:
                     session["played"] = timer["minutes"] or 0
                 else:
                     session["played"] = None
@@ -382,14 +499,13 @@ class VestigoData:
                 continue
             del self._sessions[key]
             began = dt_util.parse_datetime(session["since"] or "") or now
-            # nothing more was heard: it ended some time after the last news
-            quiet = self.received is not None and now >= self._believed_until()
-            ended = max(self.received, began) if quiet and self.received else now
+            ended = last_seen or now
             played = session.pop("played", None)
             if played is None:
                 played = max(0, round((ended - began).total_seconds() / 60))
-            if self.meter:
-                session |= self.meter.session_ended(key, session)
+            # A plug's reading now includes unrelated use during the outage.
+            if self.meter and last_seen is None and not self._share_meter(session):
+                session |= self.meter.session_ended(_key(session), session)
                 self._changed()  # (its sensor has a new figure)
             self._fire(EVENT_SESSION, SESSION_ENDED, {**session, "minutes": played})
         for key, game in playing.items():
@@ -403,9 +519,13 @@ class VestigoData:
                 "cover": game["cover"],
                 "since": game["since"] or now.isoformat(),
                 "timer": game["timer"],
+                "timer_id": timer["id"] if game["timer"] and timer else None,
+                "account_id": game["account_id"],
+                "player": names.get(game["account_id"]),
+                "session_key": game["session_key"],
             }
             if self.meter:
-                self.meter.session_started(key, self._sessions[key])
+                self.meter.session_started(_key(game), self._sessions[key])
             self._fire(EVENT_SESSION, SESSION_STARTED, dict(self._sessions[key]))
 
     @callback
@@ -415,6 +535,9 @@ class VestigoData:
             for k, v in about.items()
             if k not in ("id", "type", "how", "meter", "played")
         } | ({"play_id": about["id"]} if what == EVENT_QUESTION else {})
+        # IDs are local to a library. Only the receiving entry can say
+        # which server an automation should send a timer action back to.
+        about["config_entry_id"] = self._entry_id
         for listener in list(self._news_listeners):
             listener(what, kind, about)
 
@@ -430,7 +553,10 @@ class VestigoData:
     @property
     def timer(self) -> dict[str, Any] | None:
         """The play timer, running or paused."""
-        return self.state["timer"] if self.state else None
+        timer = self.state["timer"] if self.state else None
+        if timer and not timer["paused"] and dt_util.utcnow() >= self._believed_until():
+            return None
+        return timer
 
     @property
     def changes(self) -> bool:
