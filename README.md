@@ -6,8 +6,10 @@ Your games in [Home Assistant](https://www.home-assistant.io), from your [Vestig
 
 [![Open Vestigo in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration)
 
-1. Press the button above. Or in HACS, open the menu, choose **Custom repositories**, and add `https://github.com/cmgfender/vestigo-homeassistant` as an **Integration**.
-2. Install **Vestigo** and restart Home Assistant. It needs Home Assistant 2026.7 or later.
+Vestigo is in the [HACS](https://hacs.xyz) store.
+
+1. Press the button above, or open HACS and search for **Vestigo**.
+2. Choose **Download**, then restart Home Assistant. It needs Home Assistant 2026.7 or later.
 
 ### With a Vestigo server
 
@@ -125,4 +127,4 @@ A Nintendo 64, a GameCube or a friend's PlayStation tells nobody what it plays. 
 
 ## Remove
 
-Delete the entry under **Settings › Devices & services › Vestigo**. That also ends its key in Vestigo and removes its statistics. Then remove Vestigo in HACS and restart.
+Delete the entry under **Settings › Devices & services › Vestigo**. For a Vestigo server, that also ends its key in Vestigo and removes its statistics. Removing a private link leaves a server's statistics alone. Then remove Vestigo in HACS and restart.

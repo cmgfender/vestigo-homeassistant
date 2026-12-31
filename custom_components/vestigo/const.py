@@ -4,7 +4,7 @@ from datetime import timedelta
 import logging
 
 DOMAIN = "vestigo"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 LOGGER = logging.getLogger(__package__)
 
 # How long "playing" is believed when Vestigo doesn't say (seconds).
