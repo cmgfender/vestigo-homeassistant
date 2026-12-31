@@ -1212,6 +1212,36 @@ async def test_history(recorder_mock, hass: HomeAssistant, server: Server) -> No
     assert rows[name][0]["change"] == 1
 
 
+async def test_history_kept_when_link_removed(
+    recorder_mock, hass: HomeAssistant, server: Server
+) -> None:
+    """A private link has no history, so removing it leaves the server's alone."""
+    from pytest_homeassistant_custom_component.components.recorder.common import (
+        async_wait_recording_done,
+    )
+
+    from homeassistant.components.recorder.statistics import get_last_statistics
+
+    async def kept() -> bool:
+        await async_wait_recording_done(hass)
+        name = "vestigo:hours_played"
+        return name in await hass.async_add_executor_job(
+            get_last_statistics, hass, 1, name, False, {"sum"}
+        )
+
+    entry = await connect(hass)
+    link = MockConfigEntry(domain="vestigo", data={"webhook_id": "h"})
+    link.add_to_hass(hass)
+    await hass.config_entries.async_setup(link.entry_id)
+    assert await kept()
+
+    await hass.config_entries.async_remove(link.entry_id)
+    assert await kept()
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert not await kept()
+
+
 async def test_history_corrections(recorder_mock, entry) -> None:
     """Moving the first play or removing every play also corrects old days."""
     from custom_components.vestigo.statistics import DailyHours

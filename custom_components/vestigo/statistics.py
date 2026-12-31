@@ -167,7 +167,9 @@ class DailyHours:
 
 @callback
 def async_forget_hours(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove them."""
+    """Remove them. A private link never had any, and must not take a server's along."""
+    if CONF_STATISTIC not in entry.data:
+        return
     if "recorder" in hass.config.components:
         from homeassistant.components.recorder import get_instance  # noqa: PLC0415
 
