@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from datetime import timedelta
 from ipaddress import ip_address
@@ -767,6 +768,74 @@ async def test_slow_poll_cannot_replace_a_push(
     assert hub.data.playing == []
     await hass.services.async_call("vestigo", "pause_timer", {}, blocking=True)
     assert server.did("timer/pause") == [{"id": "timer-b"}]
+
+
+async def test_unordered_webhooks_keep_newer_timer(hass: HomeAssistant, entry) -> None:
+    """The older push may finish reading its body after the next one."""
+    hub = entry.runtime_data
+    newer = AsyncMock(content_length=100)
+    newer.json.return_value = {**STATE, "timer": {**TIMER, "id": "timer-b"}}
+
+    async def old_body():
+        await hub._received(hass, hub.webhook_id, newer)
+        return {**STATE, "timer": TIMER}
+
+    older = AsyncMock(content_length=100)
+    older.json.side_effect = old_body
+    response = await hub._received(hass, hub.webhook_id, older)
+    assert response.status == 200
+    assert hub.data.timer["id"] == "timer-b"
+
+
+async def test_webhook_finishes_after_unload(hass: HomeAssistant, entry) -> None:
+    """A disconnected entry must not publish events or accept another action."""
+    hub = entry.runtime_data
+    before = hub.data.received
+
+    async def delayed():
+        await hass.config_entries.async_unload(entry.entry_id)
+        return {**STATE, "timer": TIMER, "playing": [GAME]}
+
+    request = AsyncMock(content_length=100)
+    request.json.side_effect = delayed
+    response = await hub._received(hass, hub.webhook_id, request)
+    assert response.status == 410
+    assert hub.data.received == before
+    with pytest.raises(VestigoError, match="disconnected"):
+        await hub.async_call("POST", "sync")
+
+
+async def test_burst_shares_one_follow_up(hass: HomeAssistant, entry) -> None:
+    """Read once after the burst. The blocked poll cannot restore the previous timer."""
+    hub = entry.runtime_data
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    active = 0
+
+    async def state():
+        nonlocal calls, active
+        active += 1
+        calls += 1
+        assert active == 1
+        if calls == 1:
+            waiting.set()
+            await release.wait()
+        active -= 1
+        return {**STATE, "timer": {**TIMER, "id": f"timer-{calls}"}}
+
+    with patch.object(hub.client, "state", state):
+        first = hass.async_create_task(hub.async_refresh())
+        await waiting.wait()
+        rest = [hass.async_create_task(hub.async_refresh()) for _ in range(49)]
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(first, *rest)
+        assert calls == 2
+        assert hub.data.timer["id"] == "timer-2"
+        await hub.async_refresh()
+        assert calls == 3
+        assert hub.data.timer["id"] == "timer-3"
 
 
 async def test_actions(hass: HomeAssistant, server: Server, entry) -> None:
