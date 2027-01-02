@@ -139,7 +139,7 @@ class VestigoHub:
                 self._revision += 1
                 self.pushed = dt_util.utcnow()
                 self._misses = 0
-        except (ValueError, vol.Invalid):
+        except ValueError, vol.Invalid:
             return json_response(
                 {**hello, "error": "not understood"}, status=HTTPStatus.BAD_REQUEST
             )
