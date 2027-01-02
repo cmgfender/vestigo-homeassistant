@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from http import HTTPStatus
 from typing import Any
@@ -54,6 +55,11 @@ class VestigoHub:
         self.pushed: datetime | None = None
         self.linked: str | None = None
         self._revision = 0
+        self._push_started = 0
+        self._push_applied = 0
+        self._read_lock = asyncio.Lock()
+        self._read_started = 0
+        self._read_done = 0
         self._misses = 0
         self._stopped = False
         self._next: CALLBACK_TYPE | None = None
@@ -119,10 +125,17 @@ class VestigoHub:
                 {**hello, "error": "too long"},
                 status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
             )
+        self._push_started += 1
+        ticket = self._push_started
         try:
             payload = await request.json()
+            if self._stopped:
+                return json_response({"error": "unloaded"}, status=HTTPStatus.GONE)
+            if ticket < self._push_applied:
+                return json_response(hello)
             if not (isinstance(payload, dict) and payload.get("test") is True):
                 self.data.receive(payload)
+                self._push_applied = ticket
                 self._revision += 1
                 self.pushed = dt_util.utcnow()
                 self._misses = 0
@@ -148,6 +161,8 @@ class VestigoHub:
 
     @callback
     def _read_later(self) -> None:
+        if self._stopped:
+            return
         # (it is quiet while nothing changes, so a link that worked once is trusted)
         wait = READ_WHEN_PUSHED if self.pushed else READ_ALONE
         self._next = async_call_later(self.hass, wait, self._read)
@@ -162,8 +177,20 @@ class VestigoHub:
         """Read the server now."""
         if not self.client or self._stopped:
             return
+        # A change during a read needs a fresh answer. All callers already
+        # waiting when that next read starts can share it, even after a burst.
+        after = self._read_started
         self._revision += 1
-        revision = self._revision
+        async with self._read_lock:
+            if self._stopped or self._read_done > after:
+                return
+            self._read_started += 1
+            await self._read_state(self._revision)
+            self._read_done = self._read_started
+
+    async def _read_state(self, revision: int) -> None:
+        """Apply the reply only if no newer action or push superseded it."""
+        assert self.client
         try:
             state = await self.client.state()
             if self._stopped or revision != self._revision:
@@ -188,6 +215,8 @@ class VestigoHub:
     @callback
     def _key_ended(self) -> None:
         """Ask for a new key at once."""
+        if self._stopped:
+            return
         self.data.set_reachable(False)
         self.entry.async_start_reauth(self.hass)
 
@@ -196,6 +225,8 @@ class VestigoHub:
     ) -> Any:
         """Have the server do something, and show what came of it."""
         assert self.client
+        if self._stopped:
+            raise VestigoError("Vestigo has disconnected. Check the integration.")
         if path in {"timer/pause", "timer/resume", "timer/stop", "timer/discard"}:
             # Capture the displayed timer before any await. Never substitute the
             # replacement if the caller pinned an earlier timer or the server refuses.
